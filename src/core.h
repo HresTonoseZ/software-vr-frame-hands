@@ -1,0 +1,115 @@
+// FrameHands core: turns hand tracking on the Steam Frame on and off.
+//
+// Hand tracking is three pieces, all in the user's home (nothing on the
+// read-only system partition, SteamVR's own settings untouched):
+//   camtap   a small library loaded into SteamVR's camera service (XRService)
+//            through a systemd drop-in; it only reads the camera frames
+//   tracker  framehands-tracker, a systemd user service: camera frames ->
+//            hand poses (UmeTrack, MediaPipe finding the hands)
+//   driver   driver_framehands, a SteamVR driver registered in openvrpaths:
+//            hand poses -> SteamVR hands, pinch input, the laser
+// camtap and the driver are loaded when SteamVR starts, so turning tracking on
+// or off takes a SteamVR restart for them; the tracker starts and stops at once.
+#pragma once
+
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+namespace fh {
+
+#ifndef FRAMEHANDS_VERSION
+#define FRAMEHANDS_VERSION "0.0.0"
+#endif
+#ifndef FRAMEHANDS_COMMIT
+#define FRAMEHANDS_COMMIT ""
+#endif
+#ifndef FRAMEHANDS_REPO
+#define FRAMEHANDS_REPO ""
+#endif
+constexpr const char* kVersion = FRAMEHANDS_VERSION;  // project(VERSION) in CMakeLists.txt
+constexpr const char* kCommit = FRAMEHANDS_COMMIT;    // source commit of this build (CI)
+constexpr const char* kRepo = FRAMEHANDS_REPO;        // owner/name on GitHub
+
+constexpr const char* kTrackerUnit = "framehands-tracker.service";
+
+// What the user wants. Stored in ~/.local/share/framehands/user/config.json.
+struct Config {
+  bool enabled = false;
+  bool autostart = false;  // the tracker starts with SteamVR (while enabled), not only while the window is open
+};
+
+struct Status {
+  Config cfg;
+  bool installed = true;          // the program files are in app/
+  bool steamvr_running = false;
+  bool camtap_on = false;         // the drop-in is there (loaded at SteamVR's next start)
+  bool camtap_loaded = false;     // camtap runs in XRService now
+  bool driver_registered = false;
+  bool driver_loaded = false;     // vrserver has the driver loaded now
+  bool tracker_running = false;
+  std::string tracker_model;      // the model the tracker runs (umetrack / mediapipe), "" if not running
+  bool umetrack_models = false;   // UmeTrack's models are built
+  bool models_building = false;
+  bool restart_needed = false;    // SteamVR must restart for camtap / the driver to follow cfg.enabled
+};
+
+// Paths.
+std::string home();
+std::string data_dir();      // ~/.local/share/framehands
+std::string program_dir();   // .../app (replaced as a whole on update)
+std::string config_dir();    // .../user (settings and built models, survive updates)
+std::string logs_dir();      // .../logs
+std::string config_file();   // .../user/config.json
+std::string driver_dir();    // .../app/driver/framehands (registered with SteamVR)
+std::string camtap_lib();    // .../app/lib/libframehands_camtap.so
+std::string tracker_exe();   // .../app/framehands-tracker
+std::string umetrack_dir();  // .../user/models/umetrack
+std::string unit_dir();      // ~/.config/systemd/user
+std::string dropin_file();   // .../steamvr.service.d/framehands-camtap.conf
+std::string openvrpaths();   // ~/.config/openvr/openvrpaths.vrpath
+std::string runtime_file(const char* name);  // /run/user/<uid>/<name>
+
+// Files.
+bool read_text_file(const std::string& path, std::string& out);
+bool write_text_file_atomic(const std::string& path, const std::string& text);
+bool make_dirs(const std::string& path);
+bool file_exists(const std::string& path);
+
+Config load_config();
+bool save_config(const Config& c);
+
+// The pieces, one by one (each is a no-op when already so).
+bool camtap_set(bool on, std::string* err);
+bool driver_set(bool on, std::string* err);
+bool tracker_unit_set(bool on, std::string* err);  // the unit file (not whether it starts with SteamVR)
+bool autostart_link(bool on, std::string* err);    // the unit in steamvr.service.wants (follows cfg)
+bool autostart_enabled();                          // the link is there
+void tracker_start();
+void tracker_stop();
+void tracker_restart();
+bool tracker_running();
+bool steamvr_running();
+bool camtap_loaded();
+bool driver_loaded();
+bool driver_registered();
+bool umetrack_models_built();
+bool models_building();
+// Copies the default handtracking.conf / driver.txt into user/ if they are missing.
+void ensure_user_configs();
+
+// Makes the headset match `c` and saves it. `run_tracker`: start the tracker
+// now (the window is open, or autostart is on and SteamVR runs); false leaves
+// it as autostart has it.
+bool apply(const Config& c, bool run_tracker, std::string* err);
+// Stops the tracker unless autostart keeps it (the window closed).
+void release();
+// Removes everything FrameHands set up outside its folder (uninstall).
+bool remove_all(std::string* err);
+// Restarts SteamVR (systemctl --user restart steamvr.service).
+bool restart_steamvr(std::string* err);
+
+Status status();
+nlohmann::json status_json(const Status& s);
+
+}  // namespace fh

@@ -1,0 +1,16 @@
+# Python packages for building UmeTrack's models from Meta's public release (build_umetrack.py).
+# FrameHands' build_models.sh installs exactly these on the headset, in a temporary folder that is
+# deleted afterwards (all have aarch64 Linux wheels; PyTorch's CPU build). The tracker needs none of them.
+#
+# Exact versions, the tested ones (taken from UmeFrame): each build is checked against the tested build
+# (sha256), and other versions can write different bytes for the same model.
+torch==2.15.0
+onnx==1.23.2
+numpy==2.5.3
+msgpack==1.2.4
+truststore==0.10.4          # downloads check HTTPS certificates like Windows / your browser does
+onnxruntime==1.23.1         # UmeTrack: checks the export, makes the 8-bit models
+av==19.0.2                  # UmeTrack: reads the sample recording the 8-bit models are calibrated on
+pillow==12.3.0
+opencv-python-headless==5.0.0.93
+scipy==1.18.1

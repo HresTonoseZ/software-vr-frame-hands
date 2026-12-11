@@ -1,0 +1,16 @@
+build/
+dist/
+.vscode/
+*.swp
+__pycache__/
+# Models built from UmeTrack (CC BY-NC) and camera captures never go into git.
+umetrack_*.onnx
+umetrack_*.ncnn.*
+umetrack_*.table
+umetrack_hand_model.json
+*.raw
+*.y8
+*.mp4
+*.mkv
+captures/
+recordings/

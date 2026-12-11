@@ -1,0 +1,23 @@
+# Scripts and manifests run on the headset: keep LF even on a Windows checkout.
+* text=auto
+*.sh text eol=lf
+*.in text eol=lf
+*.json text eol=lf
+*.vrmanifest text eol=lf
+*.vert text eol=lf
+*.frag text eol=lf
+*.glsl text eol=lf
+*.md text eol=lf
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.conf text eol=lf
+*.txt text eol=lf
+*.py text eol=lf
+*.vrdrivermanifest text eol=lf
+*.vrsettings text eol=lf
+*.onnx binary
+*.bin binary
+*.obj text eol=lf
+*.mtl text eol=lf
+*.param text eol=lf

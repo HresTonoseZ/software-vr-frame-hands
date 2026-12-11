@@ -1,0 +1,429 @@
+#include "core.h"
+
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <vector>
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace fh {
+namespace {
+
+using nlohmann::json;
+
+int sh(const std::string& cmd) { return std::system((cmd + " >/dev/null 2>&1").c_str()); }
+
+// Single quotes for the shell (paths under $HOME).
+std::string q(const std::string& s) {
+  std::string o = "'";
+  for (char c : s) o += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return o + "'";
+}
+
+std::string trim(std::string s) {
+  while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
+  return s;
+}
+
+std::string tracker_unit_path() { return unit_dir() + "/" + kTrackerUnit; }
+std::string tracker_wants_link() { return unit_dir() + "/steamvr.service.wants/" + kTrackerUnit; }
+
+// Pids of processes whose name (comm) is `name`.
+std::vector<int> pids_named(const std::string& name) {
+  std::vector<int> out;
+  DIR* d = opendir("/proc");
+  if (!d) return out;
+  while (dirent* e = readdir(d)) {
+    const int pid = std::atoi(e->d_name);
+    if (pid <= 0) continue;
+    std::string comm;
+    if (read_text_file("/proc/" + std::string(e->d_name) + "/comm", comm) && trim(comm) == name) out.push_back(pid);
+  }
+  closedir(d);
+  return out;
+}
+
+bool maps_contain(int pid, const std::string& what) {
+  std::ifstream f("/proc/" + std::to_string(pid) + "/maps");
+  std::string line;
+  while (std::getline(f, line))
+    if (line.find(what) != std::string::npos) return true;
+  return false;
+}
+
+// SteamVR's vrpathreg, if this SteamVR has one.
+std::string find_vrpathreg() {
+  const std::string candidates[] = {"/opt/steamvr/bin/vrpathreg.sh", "/opt/steamvr/bin/linuxarm64/vrpathreg",
+                                    home() + "/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh"};
+  for (const std::string& c : candidates)
+    if (access(c.c_str(), X_OK) == 0) return c;
+  return "";
+}
+
+// Adds or removes our driver folder in openvrpaths' external_drivers directly
+// (when there is no vrpathreg, or it did not do it).
+bool edit_openvrpaths(bool add, std::string* err) {
+  std::string text;
+  if (!read_text_file(openvrpaths(), text)) {
+    if (!add) return true;
+    if (err) *err = "SteamVR's openvrpaths.vrpath not found (has SteamVR run once?)";
+    return false;
+  }
+  json j = json::parse(text, nullptr, false);
+  if (!j.is_object()) {
+    if (err) *err = "cannot read " + openvrpaths();
+    return false;
+  }
+  json list = json::array();
+  if (j.contains("external_drivers") && j["external_drivers"].is_array())
+    for (const json& p : j["external_drivers"])
+      if (!(p.is_string() && p.get<std::string>() == driver_dir())) list.push_back(p);
+  if (add) list.push_back(driver_dir());
+  j["external_drivers"] = list.empty() ? json(nullptr) : list;
+  if (!write_text_file_atomic(openvrpaths(), j.dump(1, '\t') + "\n")) {
+    if (err) *err = "cannot write " + openvrpaths();
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ paths --
+
+std::string home() {
+  const char* h = std::getenv("HOME");
+  return h ? h : "";
+}
+
+std::string data_dir() {
+  const char* x = std::getenv("XDG_DATA_HOME");
+  return ((x && *x) ? std::string(x) : home() + "/.local/share") + "/framehands";
+}
+std::string program_dir() { return data_dir() + "/app"; }
+std::string config_dir() { return data_dir() + "/user"; }
+std::string logs_dir() { return data_dir() + "/logs"; }
+std::string config_file() { return config_dir() + "/config.json"; }
+std::string driver_dir() { return program_dir() + "/driver/framehands"; }
+std::string camtap_lib() { return program_dir() + "/lib/libframehands_camtap.so"; }
+std::string tracker_exe() { return program_dir() + "/framehands-tracker"; }
+std::string umetrack_dir() { return config_dir() + "/models/umetrack"; }
+
+std::string unit_dir() {
+  const char* x = std::getenv("XDG_CONFIG_HOME");
+  return ((x && *x) ? std::string(x) : home() + "/.config") + "/systemd/user";
+}
+std::string dropin_file() { return unit_dir() + "/steamvr.service.d/framehands-camtap.conf"; }
+std::string openvrpaths() {
+  const char* x = std::getenv("XDG_CONFIG_HOME");
+  return ((x && *x) ? std::string(x) : home() + "/.config") + "/openvr/openvrpaths.vrpath";
+}
+std::string runtime_file(const char* name) { return "/run/user/" + std::to_string(getuid()) + "/" + name; }
+
+// ------------------------------------------------------------------ files --
+
+bool read_text_file(const std::string& path, std::string& out) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) return false;
+  std::stringstream ss;
+  ss << f.rdbuf();
+  out = ss.str();
+  return true;
+}
+
+bool make_dirs(const std::string& path) {
+  for (size_t i = 1; i <= path.size(); ++i)
+    if (i == path.size() || path[i] == '/') {
+      const std::string p = path.substr(0, i);
+      if (mkdir(p.c_str(), 0755) != 0 && errno != EEXIST) return false;
+    }
+  return true;
+}
+
+bool write_text_file_atomic(const std::string& path, const std::string& text) {
+  const size_t slash = path.rfind('/');
+  if (slash != std::string::npos && !make_dirs(path.substr(0, slash))) return false;
+  const std::string tmp = path + ".tmp";
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    f << text;
+    if (!f.flush()) return false;
+  }
+  return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+bool file_exists(const std::string& path) { return access(path.c_str(), F_OK) == 0; }
+
+Config load_config() {
+  Config c;
+  std::string text;
+  if (!read_text_file(config_file(), text)) return c;
+  const json j = json::parse(text, nullptr, false);
+  if (j.is_object()) {
+    c.enabled = j.value("enabled", false);
+    c.autostart = j.value("autostart", false);
+  }
+  return c;
+}
+
+bool save_config(const Config& c) {
+  return write_text_file_atomic(config_file(), json{{"enabled", c.enabled}, {"autostart", c.autostart}}.dump(2) + "\n");
+}
+
+// ----------------------------------------------------------------- pieces --
+
+// The drop-in adds camtap to LD_PRELOAD of steamvr.service, keeping any
+// LD_PRELOAD the service already has (other mods), with ours first.
+bool camtap_set(bool on, std::string* err) {
+  const std::string f = dropin_file();
+  if (!on) {
+    if (!file_exists(f)) return true;
+    unlink(f.c_str());
+    rmdir(f.substr(0, f.rfind('/')).c_str());  // only if empty
+    sh("systemctl --user daemon-reload");
+    return true;
+  }
+  if (!file_exists(camtap_lib())) {
+    if (err) *err = "camtap is not installed (" + camtap_lib() + ")";
+    return false;
+  }
+  std::string others;
+  if (FILE* p = popen("systemctl --user show steamvr.service -p Environment --value 2>/dev/null", "r")) {
+    char buf[4096];
+    std::string env;
+    while (std::fgets(buf, sizeof(buf), p)) env += buf;
+    pclose(p);
+    std::istringstream ss(env);
+    std::string var;
+    while (ss >> var) {
+      if (var.rfind("LD_PRELOAD=", 0) != 0) continue;
+      std::istringstream libs(var.substr(11));
+      std::string lib;
+      while (std::getline(libs, lib, ':'))
+        if (!lib.empty() && lib.find("framehands_camtap") == std::string::npos) others += " " + lib;
+    }
+  }
+  const std::string text = "# FrameHands: camtap reads the camera frames for hand tracking (removed when it is off)\n"
+                           "[Service]\nEnvironment=\"LD_PRELOAD=" + camtap_lib() + others + "\"\n";
+  std::string old;
+  if (read_text_file(f, old) && old == text) return true;
+  if (!write_text_file_atomic(f, text)) {
+    if (err) *err = "cannot write " + f;
+    return false;
+  }
+  sh("systemctl --user daemon-reload");
+  return true;
+}
+
+bool driver_registered() {
+  std::string text;
+  if (!read_text_file(openvrpaths(), text)) return false;
+  const json j = json::parse(text, nullptr, false);
+  if (!j.is_object() || !j.contains("external_drivers") || !j["external_drivers"].is_array()) return false;
+  for (const json& p : j["external_drivers"])
+    if (p.is_string() && p.get<std::string>() == driver_dir()) return true;
+  return false;
+}
+
+bool driver_set(bool on, std::string* err) {
+  if (driver_registered() == on) return true;
+  if (on && !file_exists(driver_dir() + "/driver.vrdrivermanifest")) {
+    if (err) *err = "the SteamVR driver is not installed (" + driver_dir() + ")";
+    return false;
+  }
+  const std::string reg = find_vrpathreg();
+  if (!reg.empty()) sh(q(reg) + (on ? " adddriver " : " removedriver ") + q(driver_dir()));
+  if (driver_registered() == on) return true;
+  return edit_openvrpaths(on, err);
+}
+
+bool tracker_unit_set(bool on, std::string* err) {
+  const std::string path = tracker_unit_path();
+  if (!on) {
+    if (!file_exists(path)) return true;
+    sh(std::string("systemctl --user stop ") + kTrackerUnit);
+    unlink(tracker_wants_link().c_str());
+    unlink(path.c_str());
+    rmdir((unit_dir() + "/steamvr.service.wants").c_str());  // only if empty
+    sh("systemctl --user daemon-reload");
+    return true;
+  }
+  const std::string text =
+      "# FrameHands: hand tracking (camera frames -> hand poses -> the SteamVR driver)\n"
+      "[Unit]\n"
+      "Description=FrameHands hand tracking\n"
+      "After=steamvr.service\n"
+      "PartOf=steamvr.service\n"
+      "\n"
+      "[Service]\n"
+      "ExecStart=" + tracker_exe() + "\n"
+      "Restart=on-failure\n"
+      "RestartSec=3\n"
+      "Nice=5\n"
+      "StandardOutput=truncate:" + logs_dir() + "/tracker.log\n"
+      "StandardError=inherit\n"
+      "\n"
+      "[Install]\n"
+      "WantedBy=steamvr.service\n";
+  std::string old;
+  if (read_text_file(path, old) && old == text) return true;
+  make_dirs(logs_dir());
+  if (!write_text_file_atomic(path, text)) {
+    if (err) *err = "cannot write " + path;
+    return false;
+  }
+  sh("systemctl --user daemon-reload");
+  return true;
+}
+
+bool autostart_enabled() { return file_exists(tracker_wants_link()); }
+
+bool autostart_link(bool on, std::string* err) {
+  if (on == autostart_enabled()) return true;
+  if (!on) {
+    unlink(tracker_wants_link().c_str());
+    rmdir((unit_dir() + "/steamvr.service.wants").c_str());
+    return true;
+  }
+  make_dirs(unit_dir() + "/steamvr.service.wants");
+  if (symlink(tracker_unit_path().c_str(), tracker_wants_link().c_str()) != 0) {
+    if (err) *err = "cannot enable " + std::string(kTrackerUnit);
+    return false;
+  }
+  return true;
+}
+
+bool tracker_running() {
+  return sh(std::string("systemctl --user is-active --quiet ") + kTrackerUnit) == 0;
+}
+void tracker_start() { sh(std::string("systemctl --user start --no-block ") + kTrackerUnit); }
+void tracker_stop() { sh(std::string("systemctl --user stop ") + kTrackerUnit); }
+void tracker_restart() { sh(std::string("systemctl --user restart --no-block ") + kTrackerUnit); }
+
+bool steamvr_running() { return sh("systemctl --user is-active --quiet steamvr.service") == 0; }
+
+bool camtap_loaded() {
+  std::string text;
+  if (!read_text_file(runtime_file("framehands-camtap.loaded"), text)) return false;
+  const int pid = std::atoi(text.c_str());
+  return pid > 0 && maps_contain(pid, "libframehands_camtap.so");
+}
+
+bool driver_loaded() {
+  for (int pid : pids_named("vrserver"))
+    if (maps_contain(pid, "driver_framehands.so")) return true;
+  return false;
+}
+
+bool umetrack_models_built() {
+  const std::string d = umetrack_dir() + "/";
+  return file_exists(d + "umetrack_hand_model.json") && file_exists(d + "umetrack_1view_int8.onnx") &&
+         file_exists(d + "umetrack_2view_int8.onnx");
+}
+
+// build_models.sh holds this lock while it runs.
+bool models_building() {
+  const std::string lock = runtime_file("framehands/models.lock");
+  const int fd = open(lock.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  const bool free = flock(fd, LOCK_EX | LOCK_NB) == 0;
+  close(fd);
+  return !free;
+}
+
+void ensure_user_configs() {
+  make_dirs(config_dir());
+  for (const char* name : {"handtracking.conf", "driver.txt"}) {
+    const std::string dst = config_dir() + "/" + name;
+    std::string text;
+    if (!file_exists(dst) && read_text_file(program_dir() + "/config/" + name, text)) write_text_file_atomic(dst, text);
+  }
+}
+
+// --------------------------------------------------------------- the whole --
+
+bool apply(const Config& c, bool run_tracker, std::string* err) {
+  if (c.enabled) {
+    ensure_user_configs();
+    if (!tracker_unit_set(true, err) || !camtap_set(true, err) || !driver_set(true, err) ||
+        !autostart_link(c.autostart, err))
+      return false;
+    if (run_tracker || (c.autostart && steamvr_running())) tracker_start();
+  } else {
+    autostart_link(false, nullptr);
+    tracker_stop();
+    camtap_set(false, nullptr);
+    driver_set(false, nullptr);
+  }
+  if (!save_config(c)) {
+    if (err) *err = "cannot write " + config_file();
+    return false;
+  }
+  return true;
+}
+
+void release() {
+  if (!load_config().autostart) tracker_stop();
+}
+
+bool remove_all(std::string* err) {
+  tracker_unit_set(false, nullptr);
+  camtap_set(false, nullptr);
+  if (!driver_set(false, err)) return false;
+  std::remove(runtime_file("framehands-tracker.model").c_str());
+  return true;
+}
+
+bool restart_steamvr(std::string* err) {
+  if (sh("systemctl --user restart steamvr.service") != 0) {
+    if (err) *err = "could not restart SteamVR (steamvr.service)";
+    return false;
+  }
+  return true;
+}
+
+Status status() {
+  Status s;
+  s.cfg = load_config();
+  s.installed = file_exists(tracker_exe());
+  s.steamvr_running = steamvr_running();
+  s.camtap_on = file_exists(dropin_file());
+  s.camtap_loaded = camtap_loaded();
+  s.driver_registered = driver_registered();
+  s.driver_loaded = s.steamvr_running && driver_loaded();
+  s.tracker_running = tracker_running();
+  if (s.tracker_running) {
+    std::string m;
+    if (read_text_file(runtime_file("framehands-tracker.model"), m)) s.tracker_model = trim(m);
+  }
+  s.umetrack_models = umetrack_models_built();
+  s.models_building = models_building();
+  s.restart_needed = s.steamvr_running && (s.cfg.enabled ? !(s.camtap_loaded && s.driver_loaded)
+                                                          : (s.camtap_loaded || s.driver_loaded));
+  return s;
+}
+
+json status_json(const Status& s) {
+  return {{"ok", true},
+          {"version", kVersion},
+          {"enabled", s.cfg.enabled},
+          {"autostart", s.cfg.autostart},
+          {"steamvr_running", s.steamvr_running},
+          {"restart_needed", s.restart_needed},
+          {"tracker", {{"running", s.tracker_running}, {"model", s.tracker_model}, {"log", logs_dir() + "/tracker.log"}}},
+          {"camtap", {{"on", s.camtap_on}, {"loaded", s.camtap_loaded}}},
+          {"driver", {{"registered", s.driver_registered}, {"loaded", s.driver_loaded}, {"path", driver_dir()}}},
+          {"models", {{"umetrack", s.umetrack_models}, {"building", s.models_building}, {"folder", umetrack_dir()}}}};
+}
+
+}  // namespace fh

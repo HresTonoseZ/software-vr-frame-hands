@@ -1,0 +1,163 @@
+# FrameHands
+
+[![Release](https://img.shields.io/github/v/release/HresTonoseZ/software-vr-frame-hands)](https://github.com/HresTonoseZ/software-vr-frame-hands/releases/latest)
+[![Build](https://github.com/HresTonoseZ/software-vr-frame-hands/actions/workflows/build.yml/badge.svg)](https://github.com/HresTonoseZ/software-vr-frame-hands/actions/workflows/build.yml)
+
+Hand tracking for the **Steam Frame**.
+
+![FrameHands](docs/home.png)
+
+## About
+
+FrameHands tracks your hands with the Steam Frame's own cameras and gives them to SteamVR: hands in the dashboard
+and in games, pinch to click, a laser to point. The tracking is taken from
+[UmeFrame](https://github.com/Minty245/UmeFrame) and tracks exactly as UmeFrame does; FrameHands packages it like
+FrameAwake and FrameFX.
+
+- A Steam-style window with large controls and controller haptics. Open it from the **+** menu.
+- **Hand tracking** on and off with one switch. **Start with the headset**: tracking starts with SteamVR, also with
+  the window closed.
+- **UmeTrack's models** are built on the headset with one button (a few minutes; nothing to install on a PC).
+- A JSON API, so other apps and scripts can control FrameHands.
+- Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind.
+- The camera mode, the IR light and SteamVR's settings are never changed.
+
+Developer: **HresTonoseZ**
+
+## Credits and licences
+
+FrameHands is built on other people's work:
+
+| What | By | Licence | Used for |
+|---|---|---|---|
+| [UmeFrame](https://github.com/Minty245/UmeFrame) | Minty and Lumince | MIT | the camera tap, the tracker, the SteamVR driver, the model build scripts (`engine/`, `tracking/`) |
+| [UmeTrack](https://github.com/facebookresearch/UmeTrack) | Meta | **CC BY-NC 4.0** | the hand tracking network |
+| [MediaPipe Hands](https://github.com/google-ai-edge/mediapipe) | Google | Apache-2.0 | finding the hands (lite models in `tracking/mediapipe/`) |
+| [ncnn](https://github.com/Tencent/ncnn) | Tencent | BSD-3-Clause | runs the networks' image backbones |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Microsoft | MIT | runs the networks |
+| [OpenVR](https://github.com/ValveSoftware/openvr) | Valve | BSD-3-Clause | SteamVR driver headers |
+
+**UmeTrack is for non-commercial use only** (CC BY-NC 4.0). FrameHands never ships UmeTrack's weights: the headset
+downloads Meta's public release and builds the models itself (**Build UmeTrack's models**). Neither FrameHands nor
+the models built with it may be used commercially. Without UmeTrack's models FrameHands tracks with MediaPipe alone.
+
+The licence texts are in `third_party/`, `tracking/umetrack/LICENSE` and `tracking/mediapipe/LICENSE`, and on the
+headset in `~/.local/share/framehands/app/licenses/`.
+
+## Install
+
+**On the headset:** switch to Desktop Mode, open **Konsole** and run
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/HresTonoseZ/software-vr-frame-hands/main/packaging/get.sh | bash
+```
+
+**From a PC:** on the headset enable **Settings → System → Developer Mode** and SSH. Download the
+[source code](https://github.com/HresTonoseZ/software-vr-frame-hands/archive/refs/heads/main.zip), double-click
+**`Install.bat`** and enter the headset address (Enter = `frame.local`).
+
+Both install the [latest release](https://github.com/HresTonoseZ/software-vr-frame-hands/releases/latest).
+After that, open **FrameHands** from the **+** menu:
+
+1. Turn **Hand tracking** on.
+2. **Build UmeTrack's models** (a few minutes, ~1 GB downloaded and deleted afterwards).
+3. **Restart SteamVR** once, so it loads the camera tap and the hand driver.
+
+- **Update:** About → Check for updates, or run `Install.bat` again. Your settings and built models are kept.
+- **Roll back:** About → Go back to the previous version (kept after each update).
+- **Uninstall:** About → Uninstall, or run `Uninstall.bat` on the PC.
+
+Every download is checked against the release's `.sha256`. An update puts the new version next to the old one and
+switches over in one step, so a cut-off update leaves the old version working.
+
+## Screenshots
+
+| Developers | About |
+|---|---|
+| ![Developers](docs/developers.png) | ![About](docs/about.png) |
+
+## API
+
+```bash
+framehands status                    # current state
+framehands enable | disable | toggle [--restart-steamvr]
+framehands autostart on | off        # tracking starts with SteamVR, also with the window closed
+framehands restart-steamvr           # loads / unloads the camera tap and the driver
+framehands restart                   # restart the tracker
+framehands models build              # build UmeTrack's models on the headset
+framehands apply | release           # start tracking / stop it unless it starts with the headset (the window does this)
+framehands update [--install]        # check releases for a newer version / install it
+framehands rollback                  # go back to the version before the last update
+```
+
+The command is `~/.local/bin/framehands`. Every command prints one JSON object; add `--pretty` to indent it.
+On an error it prints `{"ok":false,"error":"..."}` and exits with code 1. Bad usage exits with code 2.
+An open window shows changes made through the API at once.
+
+## How it works
+
+Hand tracking is three pieces, all from UmeFrame:
+
+1. **camtap** (`libframehands_camtap.so`) is loaded into SteamVR's camera service (XRService) through a systemd
+   drop-in that adds it to `LD_PRELOAD`. It only reads the camera frames and passes them to the tracker over a
+   Unix socket; it changes nothing in XRService.
+2. **The tracker** (`framehands-tracker`, a systemd user service) finds the hands with MediaPipe, tracks them with
+   UmeTrack (8-bit, its image backbone in ncnn) and sends the poses to the driver over UDP on 127.0.0.1.
+3. **The SteamVR driver** (`driver_framehands`, registered in `openvrpaths.vrpath`) turns them into SteamVR hands:
+   the skeleton, pinch input, the laser, and handing over to the controllers when you pick them up.
+
+SteamVR loads camtap and the driver when it starts, so turning hand tracking on or off takes one SteamVR restart.
+The tracker runs while the window is open; with **Start with the headset** it starts with SteamVR. Settings:
+`~/.local/share/framehands/user/handtracking.conf` (tracker) and `driver.txt` (driver), with UmeFrame's defaults.
+
+## Files on the headset
+
+| Path | What |
+|---|---|
+| `~/.local/share/framehands/app/` | the program, the driver, camtap, the MediaPipe models; an update replaces it as a whole |
+| `~/.local/share/framehands/app.previous/` | the version before the last update, for a rollback |
+| `~/.local/share/framehands/user/` | settings and UmeTrack's built models |
+| `~/.local/share/framehands/logs/` | the tracker's and the model build's logs |
+| `~/.local/share/applications/framehands.desktop` | the **+** menu entry |
+| `~/Desktop/FrameHands.desktop` | desktop shortcut |
+| `~/.local/bin/framehands` | the API command |
+| `~/.config/systemd/user/steamvr.service.d/framehands-camtap.conf` | only while hand tracking is on: loads camtap |
+| `~/.config/systemd/user/framehands-tracker.service` | only while hand tracking is on: the tracker |
+| `~/.config/systemd/user/steamvr.service.wants/framehands-tracker.service` | only with **Start with the headset** |
+| `~/.config/openvr/openvrpaths.vrpath` | only while hand tracking is on: one entry in `external_drivers` |
+| `/run/user/<uid>/framehands*` | sockets and markers in RAM, gone after a reboot |
+| `~/.cache/framehands-modelbuild/` | only while UmeTrack's models are being built |
+
+Names: **FrameHands** where you read it (window, menu, shortcut), `framehands` for files, commands and services.
+No root: the read-only system partition is never touched. Uninstalling removes all of the above and restarts SteamVR
+if it had camtap or the driver loaded.
+
+## Repository
+
+| Path | What |
+|---|---|
+| `src/` | core: hand tracking on and off, autostart, the API (`main.cpp`) |
+| `panel/` | the window |
+| `engine/` | from UmeFrame: camtap, the tracker, the SteamVR driver and their tests |
+| `tracking/` | the MediaPipe lite models and the scripts that build UmeTrack's models |
+| `config/` | default `handtracking.conf` and `driver.txt` |
+| `packaging/` | `get.sh`, `install.sh`, `uninstall.sh`, `update.sh`, `package.sh`, `build_models.sh`, `deploy.ps1`, `build.ps1` |
+| `tests/` | unit tests of the core |
+| `third_party/` | UmeFrame's licence |
+| `docs/` | screenshots |
+
+CI builds and tests every push.
+
+A version tag (`vX.Y.Z`, matching the version in the source) publishes a **release**. The installers and in-app
+updates use the latest release.
+
+Local builds:
+- `bash packaging/package.sh` builds natively on aarch64.
+- `packaging\build.ps1` builds with Docker.
+- `packaging\deploy.ps1 -FromSource` builds this checkout on the headset, installs it and deletes the sources and
+  the build (in `~/.cache`) afterwards, also when the build fails.
+
+The scripts in `packaging/` are the same in FrameAwake, FrameFX and FrameHands apart from the app's names and the
+part of `install.sh` marked as the app's own.
+
+`framehands --snapshot out.png [page]` renders the window without a display.

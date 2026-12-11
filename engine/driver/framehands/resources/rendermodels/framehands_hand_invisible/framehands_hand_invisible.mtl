@@ -1,0 +1,4 @@
+newmtl framehands_hand_invisible
+Ka 0 0 0
+Kd 0 0 0
+map_Kd framehands_hand_invisible.png

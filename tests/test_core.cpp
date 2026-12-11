@@ -1,0 +1,87 @@
+// Unit tests for the FrameHands core: settings, paths and the files it reads.
+// Runs in a temporary HOME; never calls systemctl or SteamVR's tools.
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include <unistd.h>
+
+#include "core.h"
+
+static int failures = 0;
+#define CHECK(c)                                                       \
+  do {                                                                 \
+    if (!(c)) {                                                        \
+      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+      ++failures;                                                      \
+    }                                                                  \
+  } while (0)
+
+int main() {
+  char tmpl[] = "/tmp/framehands-test-XXXXXX";
+  const char* d = mkdtemp(tmpl);
+  const std::string home = d ? d : "/tmp/framehands-test";
+  setenv("HOME", home.c_str(), 1);
+  unsetenv("XDG_DATA_HOME");
+  unsetenv("XDG_CONFIG_HOME");
+
+  // Paths.
+  CHECK(fh::data_dir() == home + "/.local/share/framehands");
+  CHECK(fh::program_dir() == home + "/.local/share/framehands/app");
+  CHECK(fh::config_dir() == home + "/.local/share/framehands/user");
+  CHECK(fh::driver_dir() == home + "/.local/share/framehands/app/driver/framehands");
+  CHECK(fh::dropin_file() == home + "/.config/systemd/user/steamvr.service.d/framehands-camtap.conf");
+
+  // Settings: off by default, saved and read back.
+  CHECK(!fh::load_config().enabled);
+  CHECK(!fh::load_config().autostart);
+  fh::Config c;
+  c.enabled = true;
+  c.autostart = true;
+  CHECK(fh::save_config(c));
+  CHECK(fh::load_config().enabled && fh::load_config().autostart);
+  c.enabled = false;
+  CHECK(fh::save_config(c));
+  CHECK(!fh::load_config().enabled && fh::load_config().autostart);
+
+  // The default settings files are copied once and then kept.
+  CHECK(fh::write_text_file_atomic(fh::program_dir() + "/config/handtracking.conf", "backend = auto\n"));
+  CHECK(fh::write_text_file_atomic(fh::program_dir() + "/config/driver.txt", "enabled = 1\n"));
+  fh::ensure_user_configs();
+  std::string text;
+  CHECK(fh::read_text_file(fh::config_dir() + "/handtracking.conf", text) && text == "backend = auto\n");
+  CHECK(fh::write_text_file_atomic(fh::config_dir() + "/driver.txt", "enabled = 0\n"));
+  fh::ensure_user_configs();
+  CHECK(fh::read_text_file(fh::config_dir() + "/driver.txt", text) && text == "enabled = 0\n");
+
+  // UmeTrack's models count as built only when all three files are there.
+  CHECK(!fh::umetrack_models_built());
+  CHECK(fh::write_text_file_atomic(fh::umetrack_dir() + "/umetrack_hand_model.json", "{}"));
+  CHECK(fh::write_text_file_atomic(fh::umetrack_dir() + "/umetrack_1view_int8.onnx", "x"));
+  CHECK(!fh::umetrack_models_built());
+  CHECK(fh::write_text_file_atomic(fh::umetrack_dir() + "/umetrack_2view_int8.onnx", "x"));
+  CHECK(fh::umetrack_models_built());
+
+  // The driver counts as registered when openvrpaths lists our folder.
+  CHECK(!fh::driver_registered());
+  CHECK(fh::write_text_file_atomic(fh::openvrpaths(), "{\"external_drivers\": null}"));
+  CHECK(!fh::driver_registered());
+  CHECK(fh::write_text_file_atomic(fh::openvrpaths(),
+                                   "{\"external_drivers\": [\"/other\", \"" + fh::driver_dir() + "\"]}"));
+  CHECK(fh::driver_registered());
+
+  // Status JSON has what the window and scripts read.
+  fh::Status s;
+  s.cfg.enabled = true;
+  s.tracker_running = true;
+  s.tracker_model = "umetrack";
+  const nlohmann::json j = fh::status_json(s);
+  CHECK(j["ok"] == true && j["enabled"] == true);
+  CHECK(j["tracker"]["running"] == true && j["tracker"]["model"] == "umetrack");
+  CHECK(j.contains("restart_needed") && j.contains("models") && j.contains("driver") && j.contains("camtap"));
+
+  std::system(("rm -rf '" + home + "'").c_str());
+  if (failures) std::fprintf(stderr, "%d check(s) failed\n", failures);
+  else std::fprintf(stderr, "all core tests passed\n");
+  return failures ? 1 : 0;
+}
