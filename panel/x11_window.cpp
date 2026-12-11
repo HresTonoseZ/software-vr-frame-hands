@@ -7,6 +7,7 @@
 #include <X11/cursorfont.h>
 #include <X11/keysym.h>
 #include <dlfcn.h>
+#include <unistd.h>
 #include <sys/select.h>
 
 #include <algorithm>
@@ -15,6 +16,7 @@
 #include <clocale>
 #include <cstdio>
 #include <vector>
+#include <string>
 
 #include "imgui.h"
 
@@ -52,51 +54,6 @@ ImGuiKey to_imgui_key(KeySym k) {
   }
 }
 
-// 64x64 window icon matching icon.png (an open eye, see tools/make_icon.py),
-// drawn with 4x4 supersampling as _NET_WM_ICON ARGB data.
-void set_icon(Display* dpy, Window win) {
-  const int n = 64, ss = 4;
-  const float k = 256.0f / n;  // icon.png is drawn on a 256 grid
-  std::vector<unsigned long> data(2 + n * n, 0);
-  data[0] = n;
-  data[1] = n;
-  auto sq = [](float v) { return v * v; };
-  auto rounded = [&](float x, float y) {
-    const float r = 56, cx = std::min(std::max(x, r), 256 - r), cy = std::min(std::max(y, r), 256 - r);
-    return sq(x - cx) + sq(y - cy) <= r * r;
-  };
-  auto almond = [&](float x, float y, float s) {
-    const float R = 150 * s, d = 105 * s;
-    return sq(x - 128) + sq(y - 128 + d) <= R * R && sq(x - 128) + sq(y - 128 - d) <= R * R;
-  };
-  const float bg[3] = {23, 25, 30}, acc[3] = {26, 159, 255}, white[3] = {240, 244, 248};
-  for (int py = 0; py < n; ++py)
-    for (int px = 0; px < n; ++px) {
-      float sum[3] = {0, 0, 0};
-      int hits = 0;
-      for (int sy = 0; sy < ss; ++sy)
-        for (int sx = 0; sx < ss; ++sx) {
-          const float x = (px + (sx + 0.5f) / ss) * k, y = (py + (sy + 0.5f) / ss) * k;
-          if (!rounded(x, y)) continue;
-          const float* c = bg;
-          const float r2 = sq(x - 128) + sq(y - 128);
-          if (r2 <= 30 * 30)
-            c = sq(x - 140) + sq(y - 116) > 81 ? white : acc;
-          else if ((r2 <= 46 * 46 && almond(x, y, 1.0f)) || (almond(x, y, 1.0f) && !almond(x, y, 0.86f)))
-            c = acc;
-          for (int i = 0; i < 3; ++i) sum[i] += c[i];
-          ++hits;
-        }
-      if (!hits) continue;
-      const unsigned long a = (unsigned long)(255.0f * hits / (ss * ss));
-      unsigned long rgb[3];
-      for (int i = 0; i < 3; ++i) rgb[i] = (unsigned long)(sum[i] / hits);
-      data[2 + size_t(py) * n + px] = (a << 24) | (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
-    }
-  const Atom icon = XInternAtom(dpy, "_NET_WM_ICON", False);
-  XChangeProperty(dpy, win, icon, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(data.data()),
-                  int(data.size()));
-}
 
 // Minimal runtime bindings (dlopen) for libpng's simplified API and Xcursor,
 // so the build needs neither library.
@@ -109,6 +66,54 @@ struct XcursorImg {  // XcursorImage
   unsigned version, size, width, height, xhot, yhot, delay;
   unsigned* pixels;
 };
+
+// The window icon (the VR taskbar and the desktop show it): icon.png next to the
+// program, the same picture as the + menu's, scaled to 64x64 as _NET_WM_ICON ARGB.
+void set_icon(Display* dpy, Window win) {
+  char exe[4096];
+  const ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+  if (len <= 0) return;
+  exe[len] = 0;
+  std::string path(exe);
+  path = path.substr(0, path.rfind('/') + 1) + "icon.png";
+  void* png = dlopen("libpng16.so.16", RTLD_NOW | RTLD_LOCAL);
+  if (!png) return;
+  auto begin = reinterpret_cast<int (*)(PngImage*, const char*)>(dlsym(png, "png_image_begin_read_from_file"));
+  auto finish = reinterpret_cast<int (*)(PngImage*, const void*, void*, int32_t, void*)>(
+      dlsym(png, "png_image_finish_read"));
+  auto release = reinterpret_cast<void (*)(PngImage*)>(dlsym(png, "png_image_free"));
+  PngImage img{};
+  img.version = 1;  // PNG_IMAGE_VERSION
+  std::vector<unsigned char> rgba;
+  bool ok = false;
+  if (begin && finish && release && begin(&img, path.c_str()) && img.width >= 64 && img.width <= 1024 &&
+      img.height == img.width) {
+    img.format = 0x03;  // PNG_FORMAT_RGBA
+    rgba.assign(size_t(img.width) * img.height * 4, 0);
+    ok = finish(&img, nullptr, rgba.data(), 0, nullptr) != 0;
+  }
+  if (img.opaque && release) release(&img);
+  if (!ok) return;
+  const int n = 64, src = int(img.width), f = src / n;
+  std::vector<unsigned long> data(2 + size_t(n) * n, 0);
+  data[0] = data[1] = n;
+  for (int y = 0; y < n; ++y)
+    for (int x = 0; x < n; ++x) {  // box filter, colour weighted by alpha
+      unsigned long sum[4] = {0, 0, 0, 0};
+      for (int sy = 0; sy < f; ++sy)
+        for (int sx = 0; sx < f; ++sx) {
+          const unsigned char* q = &rgba[(size_t(y * f + sy) * src + size_t(x * f + sx)) * 4];
+          for (int i = 0; i < 3; ++i) sum[i] += static_cast<unsigned long>(q[i]) * q[3];
+          sum[3] += q[3];
+        }
+      if (!sum[3]) continue;
+      const unsigned long a = sum[3] / (f * f), r = sum[0] / sum[3], g = sum[1] / sum[3], b = sum[2] / sum[3];
+      data[2 + size_t(y) * n + x] = (a << 24) | (r << 16) | (g << 8) | b;
+    }
+  const Atom icon = XInternAtom(dpy, "_NET_WM_ICON", False);
+  XChangeProperty(dpy, win, icon, XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char*>(data.data()),
+                  int(data.size()));
+}
 
 // SteamVR's own laser pointer image, premultiplied ARGB for Xcursor.
 bool load_steamvr_pointer(std::vector<unsigned>& argb, unsigned* w, unsigned* h) {
