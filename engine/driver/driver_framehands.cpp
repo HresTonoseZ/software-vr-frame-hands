@@ -1,7 +1,8 @@
 // FrameHands SteamVR driver (from UmeFrame's driver_fht, hand tracking only): receives hand packets from
 // framehands-tracker over UDP (localhost) and exposes two hand-tracking controllers with skeletal input (SteamVR maps
 // it to OpenXR XR_EXT_hand_tracking), pinch inputs, a laser pose and the system button. Runs in the headset's own
-// SteamVR. Settings: ~/.local/share/framehands/user/driver.txt, reloaded live.
+// SteamVR, and starts framehands-handview, which draws the hand you see. Settings:
+// ~/.local/share/framehands/user/driver.txt, reloaded live.
 #include <openvr_driver.h>
 
 #include <algorithm>
@@ -30,9 +31,10 @@
 #endif
 
 #include "common/config.h"
-#include "common/paths.h"
 #include "common/pacing.h"
 #include "common/udp.h"
+#include "common/paths.h"
+#include "fht/debug_view.h"
 #include "gestures/angular_velocity.h"
 #include "output/controller_handover.h"
 #include "output/packet.h"
@@ -460,7 +462,7 @@ public:
             // The device pose: where an Index controller held in this hand would be (games built for Index place their
             // hand from it; skeleton-driven games don't mind, since the skeleton is given relative to it). The
             // dashboard's laser is Meta's pointer ray (aim) on /pose/tip while the dashboard is open or no game runs
-            // (Auto: the dashboard's open / close events). Without
+            // (Auto: what framehands-handview says SteamVR shows; without it, the dashboard's open / close events). Without
             // pose components the laser's pose was the device pose in those moments.
             const bool game_pose = shown_known_ ? !shown_dash_ && shown_game_ : !dashboard_;
             const bool index_pose = device_mode_ == DeviceMode::Index || (device_mode_ == DeviceMode::Auto && game_pose);
@@ -594,6 +596,7 @@ public:
                 if (!std::isfinite(n) || std::fabs(n - 1.0f) > 0.01f || !std::isfinite(vb[b].position.v[0])) { ++skel_bad_; break; }
             }
             skel_last_ = bones;
+            if (debug_view_) send_debug(true, hs, bones, dev);
         } else {
             filters_ready_ = false;
             aim_meta_ready_ = false;
@@ -614,6 +617,7 @@ public:
             send_bool(recenter_click_, false);
             send_bool(passthrough_click_, false);
             pt_active_ = false;
+            if (debug_view_ && debug_was_valid_) send_debug(false, {}, {}, {});
             update_gestures(0);
         }
         // Frame controllers hold the same left/right hand roles. SteamVR routes /user/hand/* (dashboard laser,
@@ -717,6 +721,51 @@ public:
     void set_velocity_brake(float strength) { brake_strength_ = std::max(strength, 0.0f); }
     void set_max_speed(float mps) { max_speed_ = mps > 0 ? mps : 3.5f; }
 
+    // Debug skeleton view (debug_skeleton = 1): send this hand's joints and SteamVR skeleton to framehands-handview.
+    void set_debug_view(bool on) {
+        if (on && !debug_view_) {
+            std::string err;
+            debug_ok_ = debug_tx_.connect("127.0.0.1", debugview::kPort, err);
+            if (!debug_ok_) log("%s: debug skeleton view: %s", serial(), err.c_str());
+        }
+        debug_view_ = on;
+    }
+
+    void send_debug(bool valid, const HandState& hs, const std::array<BoneTransform, kSteamVRBoneCount>& bones,
+                    const Pose& device) {
+        if (!debug_ok_) return;
+        debugview::HandPacket pk;
+        pk.side = side_ == Side::Left ? 0 : 1;
+        pk.valid = valid ? 1 : 0;
+        pk.steady_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                           std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (valid) {
+            for (int j = 0; j < debugview::kJoints; ++j) {
+                const Vec3& v = hs.joints[j].pose.position;
+                pk.joints[j][0] = v.x; pk.joints[j][1] = v.y; pk.joints[j][2] = v.z;
+            }
+            auto dev = chain_to_device_space(bones);
+            for (int b = 0; b < debugview::kBones; ++b) {
+                Vec3 w = transform(device, dev[b].position);
+                pk.bones[b][0] = w.x; pk.bones[b][1] = w.y; pk.bones[b][2] = w.z;
+                Quat q = device.orientation * dev[b].orientation;
+                Vec3 u = rotate(q, Vec3{0, 1, 0});
+                pk.bone_up[b][0] = u.x; pk.bone_up[b][1] = u.y; pk.bone_up[b][2] = u.z;
+                pk.bone_rot[b][0] = q.w; pk.bone_rot[b][1] = q.x; pk.bone_rot[b][2] = q.y; pk.bone_rot[b][3] = q.z;
+            }
+            for (int j = 0; j < debugview::kJoints; ++j) {
+                // Same bone convention as the skeleton (the wrist and finger frame fixes), as tracked.
+                Vec3 u = rotate(hs.joints[j].pose.orientation * (j == 1 ? fix_.wrist : fix_.finger), Vec3{0, 1, 0});
+                pk.joint_up[j][0] = u.x; pk.joint_up[j][1] = u.y; pk.joint_up[j][2] = u.z;
+            }
+            pk.device[0] = device.position.x; pk.device[1] = device.position.y; pk.device[2] = device.position.z;
+            pk.device[3] = device.orientation.w; pk.device[4] = device.orientation.x;
+            pk.device[5] = device.orientation.y; pk.device[6] = device.orientation.z;
+        }
+        debug_tx_.send(&pk, sizeof(pk));
+        debug_was_valid_ = valid;
+    }
+
     enum class DeviceMode { Aim, Index, Auto };
     void set_device_pose(DeviceMode m, Vec3 offset_mm, Vec3 turn_deg) {
         device_mode_ = m;
@@ -730,7 +779,7 @@ public:
     }
     void set_point_click(bool on) { point_click_ = on; }
     void set_dashboard(bool open) { dashboard_ = open; }
-    // What SteamVR shows, when something can tell (UmeFrame's hand view did; FrameHands has none yet).
+    // From framehands-handview (SteamVR's own answer): known = heard from it lately.
     void set_shown(bool known, bool dashboard, bool game) { shown_known_ = known, shown_dash_ = dashboard, shown_game_ = game; }
 
     void set_lookahead_blend(float ease_ms, float still_mps, float full_mps) {
@@ -1114,7 +1163,7 @@ private:
     SkeletonFix fix_;
     DeviceMode device_mode_ = DeviceMode::Auto;
     Vec3 index_offset_mm_{0, 0, 0}, index_turn_deg_{0, 0, 0};
-    // dashboard_: from SteamVR's open / close events. It starts open: at the
+    // dashboard_: from SteamVR's open / close events, used when framehands-handview isn't running. It starts open: at the
     // start no game runs, and the Index pose's tilt aims the laser up (it missed an open dashboard at the start).
     bool dashboard_ = true, last_index_pose_ = false;
     bool shown_known_ = false, shown_dash_ = false, shown_game_ = false;
@@ -1157,6 +1206,8 @@ private:
     // Look-ahead blending: how much of the prediction to use by hand speed (none when still: a still hand has no lag
     // to hide, only the prediction's noise), and easing the step when the real frame replaces the prediction.
     float max_speed_ = 3.5f;
+    bool debug_view_ = false, debug_ok_ = false, debug_was_valid_ = false;
+    UdpSocket debug_tx_;        // cap on the shown hand's velocity (max_hand_speed_mps; Meta's preset value)
     float look_ease_ms_ = 30, look_still_ = 0.05f, look_full_ = 0.20f;
     float look_speed_ = 0;          // smoothed wrist speed of the real (smoothed) frames, m/s
     Vec3 look_prev_wrist_{};
@@ -1337,6 +1388,9 @@ public:
     }
 
     void Cleanup() override {
+#ifndef _WIN32
+        if (handview_pid_ > 0) kill(handview_pid_, SIGTERM);  // it also quits by itself when SteamVR does
+#endif
         running_ = false;
         sock_.close();
         if (rx_.joinable()) rx_.join();
@@ -1357,6 +1411,7 @@ public:
         if (now - last_settings_check_ > std::chrono::seconds(1)) {
             last_settings_check_ = now;
             if (cfg_.reload_if_changed()) {
+                handview_fails_ = 0;  // a driver.txt change tries framehands-handview again
                 load_settings(false);
                 apply_hand_settings();
             }
@@ -1369,6 +1424,7 @@ public:
                         "like umetrack_* go in the Frame's handtracking.conf)", k.c_str(), file.c_str());
                 for (const auto& w : cfg_.unreported_warnings()) log("settings: %s: %s", file.c_str(), w.c_str());
             }
+            manage_handview(now);
         }
         // The dashboard opening and closing (the laser's pose is used while it's open; see device_pose).
         for (vr::VREvent_t ev; vr::VRServerDriverHost()->PollNextEvent(&ev, sizeof(ev));) {
@@ -1380,6 +1436,7 @@ public:
                     if (h) h->set_dashboard(open);
             }
         }
+        poll_shown(now);
         wire::Packet pkt, ahead;
         std::deque<wire::Packet> backlog;
         bool fresh, have_ahead;
@@ -1830,6 +1887,8 @@ private:
             hands_[s]->set_velocity_adapt(static_cast<float>(cfg_.get_double("interp_velocity_adapt_calm_mps", 0.05)),
                                           static_cast<float>(cfg_.get_double("interp_velocity_adapt_react_mps", 0.40)));
             hands_[s]->set_max_speed(static_cast<float>(cfg_.get_double("max_hand_speed_mps", mp.max_speed[0])));
+            // The hand model (framehands-handview, on the Frame) is fed the same way as the debug skeleton view.
+            hands_[s]->set_debug_view(cfg_.get_bool("debug_skeleton", false) || hand_model_wanted());
             hands_[s]->set_lookahead_blend(static_cast<float>(cfg_.get_double("interp_lookahead_ease_ms", 30)),
                                            static_cast<float>(cfg_.get_double("interp_lookahead_still_mps", 0.05)),
                                            static_cast<float>(cfg_.get_double("interp_lookahead_full_mps", 0.20)));
@@ -1913,6 +1972,8 @@ private:
         }
     }
 
+    // The hand model on the Frame (hand_model in driver.txt): drawn by framehands-handview, which the Frame's driver starts
+    // with SteamVR and which reads its look from driver.txt too. The PC has no framehands-handview.
     // interp_velocity, interp_angular_velocity, interp_velocity_window_ms: auto (default) differs by where we run.
     // Over Steam Link SteamVR predicts much further ahead, so the velocity's small wobbles were multiplied into a
     // vibrating hand (Minty, 2026-12-07: velocity off "completely solved it" but felt laggy). On a PC auto = velocity
@@ -1932,6 +1993,91 @@ private:
         if (v == "auto" || v.empty()) return on_frame_ ? frame_value : pc_value;
         return static_cast<float>(std::atof(v.c_str()));
     }
+
+    bool hand_model_wanted() {
+        std::string m = cfg_.get_string("hand_model", "ghost");
+        // Read by framehands-handview; asked here too so they aren't reported as unknown settings.
+        cfg_.get_string("hand_color", "auto");
+        cfg_.get_string("hand_edge_color", "auto");
+        cfg_.get_string("hand_model_when", "auto");
+        cfg_.get_string("hand_model_fit", "auto");
+        cfg_.get_double("hand_model_palm_mm", 8);
+        cfg_.get_double("hand_model_finger_width", 100);
+        cfg_.get_double("hand_ghost_body", 0.10);
+        cfg_.get_double("hand_ghost_edge", 0.85);
+        return on_frame_ && m != "off";
+    }
+
+    // Start framehands-handview (Frame only) while the hand model or the debug skeleton is on, and again if it stops; it
+    // quits when SteamVR does, or by itself when both are turned off. Its output goes to framehands-handview.log next to it.
+    void manage_handview(std::chrono::steady_clock::time_point now) {
+#ifdef _WIN32
+        (void)now;
+#else
+        if (!on_frame_) return;
+        if (handview_pid_ > 0) {
+            int st = 0;
+            if (waitpid(handview_pid_, &st, WNOHANG) == handview_pid_) {
+                bool quick = now - handview_started_ < std::chrono::seconds(20);
+                log("framehands-handview stopped (%s %d)%s", WIFEXITED(st) ? "exit" : "signal",
+                    WIFEXITED(st) ? WEXITSTATUS(st) : WTERMSIG(st),
+                    quick ? "; see logs/handview.log" : "");
+                handview_fails_ = quick ? handview_fails_ + 1 : 0;
+                handview_pid_ = 0;
+            }
+        }
+        bool want = cfg_.get_bool("debug_skeleton", false) || hand_model_wanted();
+        if (!want || handview_pid_ > 0 || now - started_ < std::chrono::seconds(3)) return;
+        if (handview_fails_ >= 5) return;  // logged as it happened; a driver.txt change tries again
+        if (handview_fails_ > 0 && now - handview_started_ < std::chrono::seconds(30)) return;
+        std::string exe = home_path(kDataDir) + "/app/framehands-handview";
+        std::string logf = home_path(kDataDir) + "/logs/handview.log";
+        if (access(exe.c_str(), X_OK) != 0) {
+            if (!handview_missing_logged_) log("hand model: %s isn't installed", exe.c_str());
+            handview_missing_logged_ = true;
+            return;
+        }
+        // Its environment without SteamVR's library and preload paths, as if started from a shell.
+        std::vector<std::string> env_s;
+        for (char** e = environ; *e; ++e)
+            if (std::strncmp(*e, "LD_PRELOAD=", 11) != 0 && std::strncmp(*e, "LD_LIBRARY_PATH=", 16) != 0)
+                env_s.push_back(*e);
+        std::vector<char*> env;
+        for (auto& e : env_s) env.push_back(e.data());
+        env.push_back(nullptr);
+        const char* argv[] = {exe.c_str(), "--from-driver", nullptr};
+        handview_started_ = now;
+        pid_t pid = fork();
+        if (pid == 0) {  // child: only calls that are safe between fork and exec
+            setsid();
+            sigset_t all;
+            sigemptyset(&all);
+            sigprocmask(SIG_SETMASK, &all, nullptr);
+            int fd = open(logf.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd >= 0) {
+                dup2(fd, 1);
+                dup2(fd, 2);
+            }
+            for (int i = 3; i < 4096; ++i) close(i);
+            execve(exe.c_str(), const_cast<char* const*>(argv), env.data());
+            _exit(127);
+        }
+        if (pid < 0) {
+            log("hand model: couldn't start framehands-handview");
+            ++handview_fails_;
+            return;
+        }
+        handview_pid_ = pid;
+        log("hand model: started framehands-handview (pid %d)", static_cast<int>(pid));
+#endif
+    }
+
+#ifndef _WIN32
+    pid_t handview_pid_ = 0;
+#endif
+    std::chrono::steady_clock::time_point handview_started_{};
+    int handview_fails_ = 0;
+    bool handview_missing_logged_ = false;
 
     Config cfg_;
     bool on_frame_ = true;  // FrameHands runs only in the headset's own SteamVR
@@ -1974,6 +2120,43 @@ private:
     Inbox inbox_;
     bool got_first_ = false;
     std::unique_ptr<HandDevice> hands_[2];
+    // framehands-handview's word on what SteamVR shows (see debugview::StatePacket). Not on Windows: no framehands-handview there,
+    // and a listening socket would bring up the firewall prompt.
+    UdpSocket state_rx_;
+    bool state_rx_ok_ = false, state_rx_tried_ = false;
+    std::chrono::steady_clock::time_point state_heard_{};
+    void poll_shown(std::chrono::steady_clock::time_point now) {
+#ifndef _WIN32
+        if (!on_frame_) return;  // framehands-handview runs only on the Frame
+        if (!state_rx_tried_) {
+            state_rx_tried_ = true;
+            std::string err;
+            state_rx_ok_ = state_rx_.bind(debugview::kStatePort, err);
+            if (!state_rx_ok_) log("framehands-handview's dashboard state: %s (falls back to dashboard events)", err.c_str());
+        }
+        if (!state_rx_ok_) return;
+        debugview::StatePacket sp;
+        uint32_t from = 0;
+        bool got = false;
+        for (int n; (n = state_rx_.recv(&sp, sizeof(sp), 0, &from)) > 0;) {
+            if (n != sizeof(sp) || sp.magic != debugview::kStateMagic || sp.version != 1 || from != 0x7F000001) continue;
+            got = true;
+            state_heard_ = now;
+            st_known_ = true, st_dash_ = sp.dashboard != 0;
+            for (auto& h : hands_)
+                if (h) h->set_shown(true, sp.dashboard != 0, sp.game != 0);
+        }
+        // Quiet for a second (framehands-handview quit, or isn't running): back to the events.
+        if (!got && state_heard_ != std::chrono::steady_clock::time_point{} && now - state_heard_ > std::chrono::seconds(1)) {
+            state_heard_ = {};
+            st_known_ = false;
+            for (auto& h : hands_)
+                if (h) h->set_shown(false, false, false);
+        }
+#else
+        (void)now;
+#endif
+    }
     bool controllers_with_hands_ = true, yielding_[2] = {false, false}, own_held_[2] = {false, false};
     bool no_data_ = false, streaming_controllers_first_ = true;
     bool ev_dash_ = true, st_known_ = false, st_dash_ = false;

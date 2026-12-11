@@ -33,7 +33,21 @@ const ImU32 kLine = IM_COL32(255, 255, 255, 12);
 const ImU32 kGreen = IM_COL32(89, 191, 64, 255);
 const ImU32 kWarn = IM_COL32(229, 161, 75, 255);
 
-const char* const kPages[] = {"Home", "Developers", "About"};
+const char* const kPages[] = {"Home", "Hands", "Developers", "About"};
+
+struct HandLook {
+  const char* name;  // hand_model in driver.txt
+  const char* title;
+  const char* desc;
+};
+const HandLook kLooks[] = {
+    {"capsules", "Bones", "Simple rounded bones on your tracked joints"},
+    {"ghost", "Ghost", "A see-through hand, brighter at its outline (the default)"},
+    {"solid", "Solid", "The same hand, matte, in the controllers' gray"},
+    {"glove", "Glove", "Valve's VR glove, as in The Lab and SteamVR's samples"},
+    {"glove_slim", "Slim glove", "Valve's slimmer glove"},
+    {"off", "Hidden", "No hand is drawn; games still draw their own"},
+};
 
 ImVec2 text_size(ImFont* f, const char* s, float wrap = 0.0f) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, wrap, s); }
 
@@ -44,6 +58,11 @@ void draw_text(ImDrawList* dl, ImFont* f, ImVec2 p, ImU32 c, const char* s, floa
 void advance_to(float x, float y) {
   ImGui::SetCursorScreenPos(ImVec2(x, y));
   ImGui::Dummy(ImVec2(1.0f, 0.0f));
+}
+
+ImU32 fade(ImU32 c, float a) {
+  const unsigned alpha = unsigned(float((c >> IM_COL32_A_SHIFT) & 0xFF) * a);
+  return (c & ~IM_COL32_A_MASK) | (alpha << IM_COL32_A_SHIFT);
 }
 
 std::string short_sha(const std::string& s) { return s.size() > 7 ? s.substr(0, 7) : s; }
@@ -58,6 +77,7 @@ Panel::Panel(ApiClient* api, const UiFonts& fonts, std::string exe_dir)
   seen_gen_ = api_->generation();
   enabled_ = st_.enabled;
   autostart_ = st_.autostart;
+  hand_model_ = st_.hand_model;
   // The page that was open last time.
   std::ifstream f(fh::config_dir() + "/ui.json");
   const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
@@ -93,6 +113,14 @@ void Panel::set_autostart(bool on) {
 }
 
 // Builds UmeTrack's models in the background (minutes); the status shows it.
+void Panel::set_hand_model(const std::string& name) {
+  if (name == hand_model_ && name == st_.hand_model) return;
+  hand_model_ = name;
+  local_until_s_ = now_s_ + 6.0;
+  api_->run({"hands", name});
+  toast(name == "off" ? std::string("No hand drawn") : "Hand: " + name);
+}
+
 void Panel::start_model_build() {
   const std::string cmd = "setsid '" + exe_dir_ + "/framehands' models build >/dev/null 2>&1 < /dev/null &";
   if (std::system(cmd.c_str()) == 0) {
@@ -207,6 +235,20 @@ bool Panel::switch_row(const char* label, const char* desc, bool on) {
   draw_text(dl, fonts_.small, ImVec2(p.x + 24, p.y + 26 + fonts_.bold->FontSize), kDim, desc, w - 160);
   toggle_switch(ImVec2(p.x + w - 24, p.y + h * 0.5f), on);
   advance_to(p.x, p.y + h + 4);
+  ImGui::PopID();
+  return clicked;
+}
+
+bool Panel::option_card(const char* title, const char* desc, bool selected, bool dim, float width, float height) {
+  ImGui::PushID(title);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const bool clicked = interact(ImGui::InvisibleButton("##card", ImVec2(width, height)));
+  const float a = dim ? 0.5f : 1.0f;
+  dl->AddRectFilled(p, ImVec2(p.x + width, p.y + height), ImGui::IsItemHovered() ? kCardHover : kCard, 8);
+  if (selected) dl->AddRect(p, ImVec2(p.x + width, p.y + height), fade(kAccent, a), 8, 0, 3.0f);
+  draw_text(dl, fonts_.bold, ImVec2(p.x + 22, p.y + 18), fade(selected ? IM_COL32_WHITE : kText, a), title);
+  draw_text(dl, fonts_.small, ImVec2(p.x + 22, p.y + 26 + fonts_.bold->FontSize), fade(kDim, a), desc, width - 44);
   ImGui::PopID();
   return clicked;
 }
@@ -369,7 +411,6 @@ void Panel::page_home() {
          kWarn);
   } else if (st_.umetrack_models) {
     note("UmeTrack's models are built: the tracker uses UmeTrack, with MediaPipe finding the hands.", kGreen);
-    if (button("Build again", false)) start_model_build();
   } else {
     note("UmeTrack's models are not built yet, so hands are tracked with MediaPipe alone (less accurate). "
          "They are built from Meta's public UmeTrack release on the headset: a few minutes, ~1 GB downloaded "
@@ -382,12 +423,40 @@ void Panel::page_home() {
        "reads the frames: the camera mode, the IR light and SteamVR's settings are left as they are.");
 }
 
+void Panel::page_hands() {
+  page_title("Hands", "The hand you see in the SteamVR dashboard and while no game draws its own. Games draw their "
+                      "own hands from the same tracking.");
+  const float avail = ImGui::GetContentRegionAvail().x;
+  const int cols = 3;
+  const float gap = 20.0f, cw = (avail - gap * (cols - 1)) / cols, ch = 150.0f;
+  const ImVec2 start = ImGui::GetCursorScreenPos();
+  int i = 0;
+  const char* picked = nullptr;
+  for (const HandLook& l : kLooks) {
+    ImGui::SetCursorScreenPos(ImVec2(start.x + (i % cols) * (cw + gap), start.y + (i / cols) * (ch + gap)));
+    if (option_card(l.title, l.desc, hand_model_ == l.name, !enabled_, cw, ch)) picked = l.name;
+    ++i;
+  }
+  advance_to(start.x, start.y + ((i + cols - 1) / cols) * (ch + gap));
+  if (picked) set_hand_model(picked);
+
+  ImGui::Dummy(ImVec2(1, 20));
+  bool builtin = false;
+  for (const HandLook& l : kLooks) builtin = builtin || hand_model_ == l.name;
+  if (!builtin && !hand_model_.empty())
+    note(("Your own model is in use: " + hand_model_ + " (~/.local/share/framehands/user/hands/).").c_str(), kGreen);
+  note("Switches at once. Hands from UmeFrame: Ultraleap's GenericHand (Apache-2.0) for Ghost and Solid, Valve's VR "
+       "glove (BSD-3) for the gloves. Your own rigged hand: put <name>.glb in ~/.local/share/framehands/user/hands/ "
+       "and run: framehands hands <name>.");
+}
+
 void Panel::page_developers() {
   page_title("Developers", "Control FrameHands from your own apps and scripts. Every command prints one JSON object.");
   section("Commands");
   command_row("framehands status", "Current state");
   command_row("framehands enable · disable · toggle", "Turn hand tracking on or off; nothing is uninstalled");
   command_row("framehands autostart on · off", "Tracking starts with SteamVR, also with the window closed");
+  command_row("framehands hands ghost", "The hand you see: off, capsules, ghost, solid, glove, glove_slim");
   command_row("framehands restart-steamvr", "Restart SteamVR: loads or unloads the camera tap and the driver");
   command_row("framehands restart", "Restart the tracker (after changing handtracking.conf's backend)");
   command_row("framehands models build", "Build UmeTrack's models on the headset (a few minutes)");
@@ -453,7 +522,7 @@ void Panel::page_about() {
   note("UmeFrame by Minty and Lumince (MIT): the camera tap, the tracker and the SteamVR driver. "
        "UmeTrack by Meta (CC BY-NC 4.0, non-commercial use only): the tracking network, built on the headset "
        "and never shipped. MediaPipe by Google (Apache-2.0): finds the hands. ncnn (BSD-3), ONNX Runtime (MIT), "
-       "OpenVR (BSD-3).");
+       "OpenVR (BSD-3). Hands: Ultraleap's GenericHand (Apache-2.0), Valve's VR glove (BSD-3), stb_image (MIT).");
 
   section("Uninstall");
   note("Removes FrameHands and everything it set up (the camera tap, the SteamVR driver, the tracker, the "
@@ -497,7 +566,8 @@ void Panel::draw() {
                     ImGuiChildFlags_AlwaysUseWindowPadding, ImGuiWindowFlags_None);
   switch (page_) {
     case 0: page_home(); break;
-    case 1: page_developers(); break;
+    case 1: page_hands(); break;
+    case 2: page_developers(); break;
     default: page_about(); break;
   }
   ImGui::Dummy(ImVec2(1, 40));
@@ -546,7 +616,8 @@ bool Panel::tick(double now_s) {
     // unless the user just changed something that is still on its way.
     if (st_.valid && now_s >= local_until_s_ && !api_->busy()) {
       enabled_ = st_.enabled;
-          autostart_ = st_.autostart;
+      autostart_ = st_.autostart;
+      hand_model_ = st_.hand_model;
     }
   }
   if (!toast_.empty() && now_s >= toast_until_s_) {

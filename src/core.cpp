@@ -350,6 +350,70 @@ void ensure_user_configs() {
   }
 }
 
+std::string driver_txt() { return config_dir() + "/driver.txt"; }
+
+bool valid_hand_model(const std::string& name) {
+  for (const char* m : kHandModels)
+    if (name == m) return true;
+  return false;
+}
+
+namespace {
+// The value of an uncommented "key = value" line, or "" if there is none.
+bool find_setting(const std::string& text, const std::string& key, size_t* line_start, size_t* line_end,
+                  std::string* value) {
+  size_t pos = 0;
+  while (pos < text.size()) {
+    size_t end = text.find('\n', pos);
+    if (end == std::string::npos) end = text.size();
+    const std::string line = text.substr(pos, end - pos);
+    const size_t k = line.find_first_not_of(" \t");
+    if (k != std::string::npos && line.compare(k, key.size(), key) == 0) {
+      const size_t eq = line.find_first_not_of(" \t", k + key.size());
+      if (eq != std::string::npos && line[eq] == '=') {
+        if (line_start) *line_start = pos;
+        if (line_end) *line_end = end;
+        if (value) {
+          std::string v = line.substr(eq + 1);
+          const size_t hash = v.find('#');
+          if (hash != std::string::npos) v.resize(hash);
+          const size_t a = v.find_first_not_of(" \t\r"), b = v.find_last_not_of(" \t\r");
+          *value = a == std::string::npos ? "" : v.substr(a, b - a + 1);
+        }
+        return true;
+      }
+    }
+    pos = end + 1;
+  }
+  return false;
+}
+}  // namespace
+
+std::string driver_setting(const std::string& key, const std::string& def) {
+  std::string text, v;
+  if (read_text_file(driver_txt(), text) && find_setting(text, key, nullptr, nullptr, &v) && !v.empty()) return v;
+  return def;
+}
+
+bool set_driver_setting(const std::string& key, const std::string& value, std::string* err) {
+  ensure_user_configs();
+  std::string text;
+  read_text_file(driver_txt(), text);
+  size_t a = 0, b = 0;
+  const std::string line = key + " = " + value;
+  if (find_setting(text, key, &a, &b, nullptr)) {
+    text.replace(a, b - a, line);
+  } else {
+    if (!text.empty() && text.back() != '\n') text += '\n';
+    text += line + "\n";
+  }
+  if (!write_text_file_atomic(driver_txt(), text)) {
+    if (err) *err = "cannot write " + driver_txt();
+    return false;
+  }
+  return true;
+}
+
 // --------------------------------------------------------------- the whole --
 
 bool apply(const Config& c, bool run_tracker, std::string* err) {
@@ -408,6 +472,8 @@ Status status() {
   }
   s.umetrack_models = umetrack_models_built();
   s.models_building = models_building();
+  s.hand_model = driver_setting("hand_model", kDefaultHandModel);
+  s.handview_running = !pids_named("framehands-hand").empty();  // comm is cut to 15 characters
   s.restart_needed = s.steamvr_running && (s.cfg.enabled ? !(s.camtap_loaded && s.driver_loaded)
                                                           : (s.camtap_loaded || s.driver_loaded));
   return s;
@@ -423,6 +489,7 @@ json status_json(const Status& s) {
           {"tracker", {{"running", s.tracker_running}, {"model", s.tracker_model}, {"log", logs_dir() + "/tracker.log"}}},
           {"camtap", {{"on", s.camtap_on}, {"loaded", s.camtap_loaded}}},
           {"driver", {{"registered", s.driver_registered}, {"loaded", s.driver_loaded}, {"path", driver_dir()}}},
+          {"hands", {{"model", s.hand_model}, {"drawn", s.handview_running}, {"choices", kHandModels}}},
           {"models", {{"umetrack", s.umetrack_models}, {"building", s.models_building}, {"folder", umetrack_dir()}}}};
 }
 

@@ -54,6 +54,16 @@ int main() {
   fh::ensure_user_configs();
   CHECK(fh::read_text_file(fh::config_dir() + "/driver.txt", text) && text == "enabled = 0\n");
 
+  // driver.txt: a setting is changed in place, or added; comments and other lines stay.
+  CHECK(fh::write_text_file_atomic(fh::driver_txt(), "# hands\nhand_model = ghost  # look\nsmooth = 1\n"));
+  CHECK(fh::driver_setting("hand_model", "x") == "ghost");
+  CHECK(fh::set_driver_setting("hand_model", "capsules", nullptr));
+  CHECK(fh::read_text_file(fh::driver_txt(), text) && text == "# hands\nhand_model = capsules\nsmooth = 1\n");
+  CHECK(fh::set_driver_setting("hand_color", "303132", nullptr));
+  CHECK(fh::driver_setting("hand_color", "auto") == "303132");
+  CHECK(fh::driver_setting("missing", "def") == "def");
+  CHECK(fh::valid_hand_model("glove_slim") && !fh::valid_hand_model("../x"));
+
   // UmeTrack's models count as built only when all three files are there.
   CHECK(!fh::umetrack_models_built());
   CHECK(fh::write_text_file_atomic(fh::umetrack_dir() + "/umetrack_hand_model.json", "{}"));

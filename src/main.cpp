@@ -6,6 +6,7 @@
 //   framehands apply                    set up the saved choice and start tracking (the window does this)
 //   framehands release                  stop tracking unless it starts with the headset (the window closed)
 //   framehands autostart on|off         tracking starts with SteamVR, also with the window closed
+//   framehands hands <look>             the hand you see: off | capsules | ghost | solid | glove | glove_slim
 //   framehands restart                  restart the tracker (after a settings or model change)
 //   framehands restart-steamvr          restart SteamVR (loads or unloads camtap and the driver)
 //   framehands models build             build UmeTrack's models on the headset (a few minutes, ~1 GB download)
@@ -61,6 +62,8 @@ int usage() {
       "                                       turn hand tracking on or off; camtap and the SteamVR\n"
       "                                       driver follow when SteamVR restarts\n"
       "  framehands autostart on|off          tracking starts with SteamVR, also with the window closed\n"
+      "  framehands hands <look>              the hand you see: off, capsules (bones), ghost, solid,\n"
+      "                                       glove, glove_slim (applies at once)\n"
       "  framehands restart                   restart the tracker\n"
       "  framehands restart-steamvr           restart SteamVR now\n"
       "  framehands models build              build UmeTrack's models here (a few minutes, ~1 GB download)\n"
@@ -178,6 +181,14 @@ int main(int argc, char** argv) {
   }
   if (cmd == "release") {
     fh::release();
+    return print_status(pretty);
+  }
+  if (cmd == "hands") {
+    if (args.size() == 1) return print_status(pretty);
+    if (args.size() != 2 || !fh::valid_hand_model(args[1]))
+      return fail("usage: framehands hands off|capsules|ghost|solid|glove|glove_slim", pretty, 2);
+    std::string err;
+    if (!fh::set_driver_setting("hand_model", args[1], &err)) return fail(err, pretty);
     return print_status(pretty);
   }
   if (cmd == "restart") {

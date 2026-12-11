@@ -136,6 +136,8 @@ void ApiClient::exec(const std::vector<std::string>& args) {
     const nlohmann::json& m = j.contains("models") ? j["models"] : none;
     status_.umetrack_models = m.value("umetrack", false);
     status_.models_building = m.value("building", false);
+    const nlohmann::json& h = j.contains("hands") ? j["hands"] : none;
+    status_.hand_model = h.value("model", std::string("ghost"));
     status_.json = j.dump(2);
   }
   gen_.fetch_add(1);

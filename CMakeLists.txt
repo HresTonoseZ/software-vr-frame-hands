@@ -162,6 +162,23 @@ target_link_options(driver_framehands PRIVATE -static-libstdc++ -static-libgcc)
 add_custom_command(TARGET driver_framehands POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory "${E}/driver/framehands" "${DRIVER_OUT}")
 
+# framehands-handview: draws the hand you see (an OpenVR overlay app, Vulkan
+# loaded at run time); the driver starts it. Models: Ultraleap's GenericHand
+# (Apache-2.0) and Valve's VR glove (BSD-3), built into the program.
+foreach(h vulkan_core.h:b2e7e3be29a4ccb12ff169c8ebb4850ee9295cc1904f74d795cab5dd64ba1060
+          vk_platform.h:dfca6a95c7b511fdcf731d09c30fc145ef1801bef53799f4bcfdbe00a936cd48)
+  string(REPLACE ":" ";" hp "${h}")
+  list(GET hp 0 hname)
+  list(GET hp 1 hsha)
+  fetch_checked(https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/v1.2.198/include/vulkan/${hname}
+    "${DEPS}/vulkan_headers/vulkan/${hname}" ${hsha})
+endforeach()
+add_executable(framehands-handview ${E}/handview/handview.cpp src/openvr_loader.cpp)
+target_include_directories(framehands-handview PRIVATE ${E}/handview "${DEPS}/vulkan_headers"
+  "${DEPS}/openvr/headers" "${CMAKE_SOURCE_DIR}/third_party")
+target_link_libraries(framehands-handview PRIVATE fht_core ${CMAKE_DL_LIBS})
+target_link_options(framehands-handview PRIVATE -static-libstdc++ -static-libgcc)
+
 # ------------------------------------------------------------------ app --
 add_library(framehands_core STATIC src/core.cpp src/autostart.cpp src/openvr_loader.cpp)
 target_include_directories(framehands_core PUBLIC src "${DEPS}/openvr/headers")
@@ -210,7 +227,7 @@ endif()
 # -------------------------------------------------------------- package --
 # app/ on the headset: programs, driver, the MediaPipe models, the scripts
 # that build UmeTrack's models, default settings and licences.
-install(TARGETS framehands-tracker RUNTIME DESTINATION .)
+install(TARGETS framehands-tracker framehands-handview RUNTIME DESTINATION .)
 install(TARGETS framehands_camtap LIBRARY DESTINATION lib)
 install(FILES "${ORT_DIR}/lib/libonnxruntime.so.${ORT_VERSION}" DESTINATION lib)
 install(CODE "execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink libonnxruntime.so.${ORT_VERSION}
@@ -225,6 +242,9 @@ install(FILES
 install(DIRECTORY tracking/umetrack/ DESTINATION tracking/umetrack PATTERN "__pycache__" EXCLUDE)
 install(FILES config/handtracking.conf config/driver.txt DESTINATION config)
 install(FILES third_party/UmeFrame-LICENSE DESTINATION licenses)
+install(FILES third_party/ultraleap/LICENSE.md DESTINATION licenses RENAME Ultraleap-GenericHand-LICENSE)
+install(FILES third_party/valve_glove/LICENSE DESTINATION licenses RENAME Valve-glove-LICENSE)
+install(FILES third_party/stb/LICENSE DESTINATION licenses RENAME stb-LICENSE)
 install(FILES tracking/umetrack/LICENSE DESTINATION licenses RENAME UmeTrack-LICENSE)
 install(FILES tracking/mediapipe/LICENSE DESTINATION licenses RENAME MediaPipe-LICENSE)
 install(FILES "${NCNN_PREFIX}/LICENSE.txt" DESTINATION licenses RENAME ncnn-LICENSE)

@@ -21,6 +21,7 @@ struct UiStatus {
   std::string model;            // what it runs: umetrack | mediapipe ("" while starting)
   bool umetrack_models = false;
   bool models_building = false;
+  std::string hand_model;  // the hand you see
   std::string json;   // last answer, pretty-printed
   std::string error;  // last command's error, empty if it worked
 };

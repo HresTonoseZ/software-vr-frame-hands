@@ -52,7 +52,14 @@ struct Status {
   bool umetrack_models = false;   // UmeTrack's models are built
   bool models_building = false;
   bool restart_needed = false;    // SteamVR must restart for camtap / the driver to follow cfg.enabled
+  std::string hand_model;         // the hand you see (hand_model in driver.txt)
+  bool handview_running = false;  // framehands-handview draws it now
 };
+
+// The hands framehands-handview can draw (hand_model in driver.txt), in the order the window shows them.
+constexpr const char* kHandModels[] = {"off", "capsules", "ghost", "solid", "glove", "glove_slim"};
+constexpr const char* kDefaultHandModel = "ghost";
+bool valid_hand_model(const std::string& name);
 
 // Paths.
 std::string home();
@@ -97,6 +104,10 @@ bool umetrack_models_built();
 bool models_building();
 // Copies the default handtracking.conf / driver.txt into user/ if they are missing.
 void ensure_user_configs();
+std::string driver_txt();  // .../user/driver.txt
+// Reads / sets one "key = value" in driver.txt (the driver and the hand view reload it live).
+std::string driver_setting(const std::string& key, const std::string& def);
+bool set_driver_setting(const std::string& key, const std::string& value, std::string* err);
 
 // Makes the headset match `c` and saves it. `run_tracker`: start the tracker
 // now (the window is open, or autostart is on and SteamVR runs); false leaves

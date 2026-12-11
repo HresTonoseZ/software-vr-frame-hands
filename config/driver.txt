@@ -71,3 +71,16 @@ palm_middle_offset = 0 0 0
 palm_ring_offset = 0 0 0
 palm_little_offset = 0 0 0
 skeleton_blend = 0
+# The hand you see (drawn by framehands-handview; the Hands page in the window sets hand_model):
+# off | capsules (bones) | ghost | solid (Ultraleap's GenericHand) | glove | glove_slim (Valve's VR glove),
+# or your own rigged .glb in ~/.local/share/framehands/user/hands/<name>.glb. Applies live.
+hand_model = ghost
+hand_color = auto
+hand_edge_color = auto
+hand_model_when = auto
+hand_model_fit = auto
+hand_model_palm_mm = 8
+hand_model_finger_width = 100
+hand_ghost_body = 0.10
+hand_ghost_edge = 0.85
+debug_skeleton = 0
