@@ -25,7 +25,6 @@ const ImU32 kButtonHover = IM_COL32(54, 59, 70, 255);
 const ImU32 kTrack = IM_COL32(44, 48, 56, 255);
 const ImU32 kAccent = IM_COL32(26, 159, 255, 255);
 const ImU32 kAccentHover = IM_COL32(64, 176, 255, 255);
-const ImU32 kAccentSoft = IM_COL32(26, 159, 255, 45);
 const ImU32 kDanger = IM_COL32(200, 60, 55, 255);
 const ImU32 kDangerHover = IM_COL32(220, 80, 75, 255);
 const ImU32 kText = IM_COL32(222, 224, 226, 255);
@@ -45,20 +44,12 @@ const HandLook kLooks[] = {
     {"capsules", "Bones", "Simple rounded bones on your tracked joints"},
     {"ghost", "Ghost", "A see-through hand, brighter at its outline (the default)"},
     {"solid", "Solid", "The same hand, matte, in the controllers' gray"},
-    {"glove", "Glove", "Valve's VR glove, as in The Lab and SteamVR's samples"},
+    {"glove", "Glove", "Valve's slim VR glove, from SteamVR's samples"},
     {"off", "Hidden", "No hand is drawn; games still draw their own"},
 };
 
 ImVec2 text_size(ImFont* f, const char* s, float wrap = 0.0f) { return f->CalcTextSizeA(f->FontSize, FLT_MAX, wrap, s); }
 
-float control_width(float row_width) { return std::min(600.0f, row_width * 0.55f); }
-
-// Height of a settings row with an optional wrapped description.
-float row_height(ImFont* regular, ImFont* small, const char* desc, float wrap) {
-  if (!desc || !*desc) return 80.0f;
-  const float dh = small->CalcTextSizeA(small->FontSize, FLT_MAX, wrap, desc).y;
-  return std::max(100.0f, 16.0f + regular->FontSize + 6.0f + dh + 20.0f);
-}
 
 void draw_text(ImDrawList* dl, ImFont* f, ImVec2 p, ImU32 c, const char* s, float wrap = 0.0f) {
   dl->AddText(f, f->FontSize, p, c, s, nullptr, wrap);
@@ -87,7 +78,6 @@ Panel::Panel(ApiClient* api, const UiFonts& fonts, std::string exe_dir)
   enabled_ = st_.enabled;
   autostart_ = st_.autostart;
   hand_model_ = st_.hand_model;
-  hand_scale_ = float(st_.hand_scale);
   // The page that was open last time.
   std::ifstream f(fh::config_dir() + "/ui.json");
   const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
@@ -261,68 +251,6 @@ bool Panel::option_card(const char* title, const char* desc, bool selected, bool
   draw_text(dl, fonts_.small, ImVec2(p.x + 22, p.y + 26 + fonts_.bold->FontSize), fade(kDim, a), desc, width - 44);
   ImGui::PopID();
   return clicked;
-}
-
-// FrameFX's slider: a row with the label on the left, the track and the value on the right.
-bool Panel::slider_row(const char* label, const char* desc, float* v, float lo, float hi, float neutral,
-                       const char* fmt) {
-  ImGui::PushID(label);
-  ImDrawList* dl = ImGui::GetWindowDrawList();
-  const ImVec2 p = ImGui::GetCursorScreenPos();
-  const float w = ImGui::GetContentRegionAvail().x;
-  const float x1 = p.x + w;
-  const float control_w = control_width(w);
-  const float label_w = w - control_w - 32;
-  const float h = row_height(fonts_.regular, fonts_.small, desc, label_w);
-
-  const float ly = p.y + (desc ? 16.0f : (h - fonts_.regular->FontSize) * 0.5f);
-  draw_text(dl, fonts_.regular, ImVec2(p.x, ly), kText, label);
-  if (desc) draw_text(dl, fonts_.small, ImVec2(p.x, ly + fonts_.regular->FontSize + 6), kDim, desc, label_w);
-
-  const float val_w = 120.0f;
-  const float tx0 = x1 - control_w, tx1 = x1 - val_w - 20, ty = p.y + h * 0.5f, span = tx1 - tx0;
-  ImGui::SetCursorScreenPos(ImVec2(tx0 - 20, p.y));
-  interact(ImGui::InvisibleButton("##slider", ImVec2(span + 40, h)));
-  bool changed = false;
-  if (ImGui::IsItemActive()) {
-    const float t = std::clamp((ImGui::GetIO().MousePos.x - tx0) / span, 0.0f, 1.0f);
-    const float nv = std::round(lo + t * (hi - lo));
-    if (nv != *v) {
-      *v = nv;
-      changed = true;
-    }
-    // Like Steam's sliders: a tick every 1/40 of the range, a bump at either end.
-    const int bucket = int(t * 40.0f);
-    if (step_slider_ != ImGui::GetItemID()) {
-      step_slider_ = ImGui::GetItemID();
-      step_bucket_ = bucket;
-    } else if (bucket != step_bucket_) {
-      step_bucket_ = bucket;
-      feedback((t <= 0.0f || t >= 1.0f) ? Feedback::Edge : Feedback::Step);
-    }
-  }
-  const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
-
-  const float t = std::clamp((*v - lo) / (hi - lo), 0.0f, 1.0f);
-  const float z = std::clamp((neutral - lo) / (hi - lo), 0.0f, 1.0f);
-  dl->AddRectFilled(ImVec2(tx0, ty - 4), ImVec2(tx1, ty + 4), kTrack, 4);
-  const float a = tx0 + span * std::min(z, t), b = tx0 + span * std::max(z, t);
-  if (b > a) dl->AddRectFilled(ImVec2(a, ty - 4), ImVec2(b, ty + 4), kAccent, 4);
-  if (z > 0.0f && z < 1.0f)
-    dl->AddRectFilled(ImVec2(tx0 + span * z - 1, ty - 11), ImVec2(tx0 + span * z + 1, ty + 11), kDim);
-  const float kx = tx0 + span * t;
-  if (hot) dl->AddCircleFilled(ImVec2(kx, ty), 26, kAccentSoft, 32);
-  dl->AddCircleFilled(ImVec2(kx, ty), 15, IM_COL32_WHITE, 32);
-
-  char buf[48];
-  std::snprintf(buf, sizeof(buf), fmt, *v);
-  const ImVec2 ts = text_size(fonts_.regular, buf);
-  draw_text(dl, fonts_.regular, ImVec2(x1 - ts.x, ty - ts.y * 0.5f), hot ? IM_COL32_WHITE : kText, buf);
-
-  dl->AddLine(ImVec2(p.x, p.y + h - 0.5f), ImVec2(x1, p.y + h - 0.5f), kLine, 1.0f);
-  advance_to(p.x, p.y + h);
-  ImGui::PopID();
-  return changed;
 }
 
 void Panel::page_title(const char* title, const char* subtitle) {
@@ -512,12 +440,6 @@ void Panel::page_hands() {
   advance_to(start.x, start.y + ((i + cols - 1) / cols) * (ch + gap));
   if (picked) set_hand_model(picked);
 
-  if (slider_row("Hand size", "Bigger or smaller than your tracked hand, about the wrist. 100% = as tracked.",
-                 &hand_scale_, fh::kHandScaleMin, fh::kHandScaleMax, 100, "%.0f%%")) {
-    scale_dirty_ = true;
-    local_until_s_ = now_s_ + 6.0;
-  }
-
   ImGui::Dummy(ImVec2(1, 20));
   bool builtin = false;
   for (const HandLook& l : kLooks) builtin = builtin || hand_model_ == l.name;
@@ -535,7 +457,6 @@ void Panel::page_developers() {
   command_row("framehands enable · disable · toggle", "Turn hand tracking on or off; nothing is uninstalled");
   command_row("framehands autostart on · off", "Open the window (and so tracking) when SteamVR starts");
   command_row("framehands hands ghost", "The hand you see: off, capsules, ghost, solid, glove");
-  command_row("framehands hand-scale 110", "The hand's size in %, 70-130");
   command_row("framehands restart-steamvr", "Restart SteamVR: loads or unloads the camera tap and the driver");
   command_row("framehands restart", "Restart the tracker (after changing handtracking.conf's backend)");
   command_row("framehands models build", "Build UmeTrack's models on the headset (a few minutes)");
@@ -683,13 +604,6 @@ bool Panel::tick(double now_s) {
   now_s_ = now_s;
   bool redraw = dragging_ || scroll_vel_ != 0.0f;  // keep coasting
 
-  // The hand size slider: sent a few times a second while dragging, and once when let go.
-  if (scale_dirty_ && now_s >= scale_sent_s_ + 0.25 && !api_->busy()) {
-    scale_dirty_ = false;
-    scale_sent_s_ = now_s;
-    api_->run({"hand-scale", std::to_string(int(hand_scale_))});
-  }
-
   const unsigned g = api_->generation();
   if (g != seen_gen_) {
     seen_gen_ = g;
@@ -704,7 +618,6 @@ bool Panel::tick(double now_s) {
       enabled_ = st_.enabled;
       autostart_ = st_.autostart;
       hand_model_ = st_.hand_model;
-      if (!scale_dirty_) hand_scale_ = float(st_.hand_scale);
     }
   }
   if (!toast_.empty() && now_s >= toast_until_s_) {

@@ -1070,20 +1070,6 @@ void fit_quad(const debugview::HandPacket& hp, const Vec3 eyes[2], Quad& q, floa
 }
 
 // Largest joint movement between two packets, meters.
-// The hand as drawn: hand_scale grows or shrinks it about the wrist (joint 1). Positions only; the turns stay.
-debugview::HandPacket scaled(const debugview::HandPacket& hp, float k) {
-    if (std::fabs(k - 1) < 1e-4f) return hp;
-    debugview::HandPacket o = hp;
-    const float* w = hp.joints[1];
-    auto sc = [&](float p[3]) {
-        for (int i = 0; i < 3; ++i) p[i] = w[i] + k * (p[i] - w[i]);
-    };
-    for (auto& j : o.joints) sc(j);
-    for (auto& b : o.bones) sc(b);
-    sc(o.device);
-    return o;
-}
-
 float joint_move(const debugview::HandPacket& a, const debugview::HandPacket& b) {
     float m = 0;
     for (int j = 0; j < 26; ++j) m = std::max(m, distance(v3(a.joints[j]), v3(b.joints[j])));
@@ -1109,7 +1095,6 @@ struct Settings {
     std::string fit = "auto";                    // auto | skeleton | joints (hand_model_fit)
     float palm_mm = 8;                           // hand_model_palm_mm: joint-fitted hands' palm lift
     float finger_width = 1;                      // hand_model_finger_width / 100: their fingers' thickness
-    float scale = 1;                             // hand_scale / 100: the drawn hand's size, about the wrist
     float ghost_body = 0.10f, ghost_edge = 0.85f;  // hand_ghost_body, hand_ghost_edge: how see-through
     float color[3] = {}, edge[3] = {1, 1, 1};
     bool edge_set = false;
@@ -1139,7 +1124,6 @@ Settings resolve(Config& cfg, const Overrides& o) {
     st.fit = cfg.get_string("hand_model_fit", "auto");
     st.palm_mm = std::clamp(static_cast<float>(cfg.get_double("hand_model_palm_mm", 8)), 0.0f, 25.0f);
     st.finger_width = std::clamp(static_cast<float>(cfg.get_double("hand_model_finger_width", 100)), 70.0f, 150.0f) / 100;
-    st.scale = std::clamp(static_cast<float>(cfg.get_double("hand_scale", 100)), 70.0f, 130.0f) / 100;
     st.ghost_body = std::clamp(static_cast<float>(cfg.get_double("hand_ghost_body", 0.10)), 0.0f, 1.0f);
     st.ghost_edge = std::clamp(static_cast<float>(cfg.get_double("hand_ghost_edge", 0.85)), 0.0f, 1.0f);
     // Ghost: a pale blue glass. Solid and capsules: the Frame controllers' dark gray, a touch lighter so it reads.
@@ -1404,7 +1388,7 @@ int main(int argc, char** argv) {
                 continue;
 
             // The quad sits at the hand, turned to face the eyes, kept upright, and as big as the hand needs.
-            const debugview::HandPacket cur = scaled(last[s], st.scale);
+            const debugview::HandPacket& cur = last[s];
             Vec3 c{};
             for (int j = 0; j < 26; ++j) c = c + v3(cur.joints[j]);
             c = c * (1.0f / 26);
@@ -1455,13 +1439,6 @@ int main(int argc, char** argv) {
                         bp[b] = {v3(last[s].bones[b]), Quat{last[s].bone_rot[b][0], last[s].bone_rot[b][1],
                                                             last[s].bone_rot[b][2], last[s].bone_rot[b][3]}};
                     hand_skin::rig_matrices(model->mesh[s], bp, sl.bones_p);
-                    // hand_scale: the whole rig about the wrist (the meshes keep their proportions).
-                    const float k = st.scale, *w = last[s].joints[1];
-                    if (std::fabs(k - 1) > 1e-4f)
-                        for (int b = 0; b < 26; ++b)
-                            for (int c4 = 0; c4 < 4; ++c4)
-                                for (int r = 0; r < 3; ++r)
-                                    sl.bones_p[b][c4 * 4 + r] = k * sl.bones_p[b][c4 * 4 + r] + (c4 == 3 ? (1 - k) * w[r] : 0.0f);
                 } else {
                     hand_skin::bone_matrices(hand_skin::bones(model->mesh[s], J, st.palm_mm * 0.001f, st.finger_width), sl.bones_p);
                 }

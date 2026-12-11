@@ -53,7 +53,6 @@ struct Status {
   bool models_building = false;
   bool restart_needed = false;    // SteamVR must restart for camtap / the driver to follow cfg.enabled
   std::string hand_model;         // the hand you see (hand_model in driver.txt)
-  int hand_scale = 100;           // its size in % (hand_scale)
   bool handview_running = false;  // framehands-handview draws it now
 };
 
@@ -61,8 +60,6 @@ struct Status {
 constexpr const char* kHandModels[] = {"off", "capsules", "ghost", "solid", "glove"};
 constexpr const char* kDefaultHandModel = "ghost";
 bool valid_hand_model(const std::string& name);
-// hand_scale in driver.txt: the drawn hand's size in % (70-130).
-constexpr int kHandScaleMin = 70, kHandScaleMax = 130;
 
 // Paths.
 std::string home();

@@ -79,8 +79,6 @@ skeleton_blend = 0
 # off | capsules (bones) | ghost | solid (Ultraleap's GenericHand) | glove (Valve's VR glove),
 # or your own rigged .glb in ~/.local/share/framehands/user/hands/<name>.glb. Applies live.
 hand_model = ghost
-# Its size in %, about the wrist (70-130; the Hands page's slider). Applies live.
-hand_scale = 100
 hand_color = auto
 hand_edge_color = auto
 hand_model_when = auto

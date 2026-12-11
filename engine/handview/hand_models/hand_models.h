@@ -5,7 +5,7 @@
 #include <cstring>
 
 #include "generic_hand.h"
-#include "vr_glove.h"
+#include "vr_glove_slim.h"
 
 namespace hand_models {
 
@@ -24,10 +24,10 @@ struct Model {
 #define FHT_MODEL(ns, name, rig) \
     Model { name, ns::kVerts, ns::kIndices, ns::kVertex, ns::kIndex, ns::kBind, ns::kRight, \
             ns::kTextureBytes ? ns::kTexture : nullptr, ns::kTextureBytes, rig }
-// Ultraleap's GenericHand (ghost, solid); Valve's glove, as in The Lab and SteamVR's own samples (glove).
+// Ultraleap's GenericHand (ghost, solid); Valve's slim glove, from SteamVR's own samples (glove).
 inline const Model kModels[] = {
     FHT_MODEL(generic_hand, "generic", nullptr),
-    FHT_MODEL(vr_glove, "glove", vr_glove::kBindMatrix),
+    FHT_MODEL(vr_glove_slim, "glove", vr_glove_slim::kBindMatrix),
 };
 #undef FHT_MODEL
 constexpr int kCount = sizeof(kModels) / sizeof(kModels[0]);

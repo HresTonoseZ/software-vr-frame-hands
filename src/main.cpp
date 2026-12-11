@@ -7,7 +7,6 @@
 //   framehands release                  stop tracking (the window closed)
 //   framehands autostart on|off         open the window (and so tracking) when SteamVR starts
 //   framehands hands <look>             the hand you see: off | capsules | ghost | solid | glove
-//   framehands hand-scale <70-130>      its size in %
 //   framehands restart                  restart the tracker (after a settings or model change)
 //   framehands restart-steamvr          restart SteamVR (loads or unloads camtap and the driver)
 //   framehands models build             build UmeTrack's models on the headset (a few minutes, ~1 GB download)
@@ -66,7 +65,6 @@ int usage() {
       "  framehands autostart on|off          open the window (and so tracking) when SteamVR starts\n"
       "  framehands hands <look>              the hand you see: off, capsules (bones), ghost, solid,\n"
       "                                       glove (applies at once)\n"
-      "  framehands hand-scale <70-130>       the hand's size in % (100 = as tracked)\n"
       "  framehands restart                   restart the tracker\n"
       "  framehands restart-steamvr           restart SteamVR now\n"
       "  framehands models build              build UmeTrack's models here (a few minutes, ~1 GB download)\n"
@@ -210,16 +208,6 @@ int main(int argc, char** argv) {
       return fail("usage: framehands hands off|capsules|ghost|solid|glove", pretty, 2);
     std::string err;
     if (!fh::set_driver_setting("hand_model", args[1], &err)) return fail(err, pretty);
-    return print_status(pretty);
-  }
-  if (cmd == "hand-scale") {
-    if (args.size() == 1) return print_status(pretty);
-    char* end = nullptr;
-    const long v = args.size() == 2 ? std::strtol(args[1].c_str(), &end, 10) : 0;
-    if (args.size() != 2 || !end || *end || v < fh::kHandScaleMin || v > fh::kHandScaleMax)
-      return fail("usage: framehands hand-scale 70..130", pretty, 2);
-    std::string err;
-    if (!fh::set_driver_setting("hand_scale", std::to_string(v), &err)) return fail(err, pretty);
     return print_status(pretty);
   }
   if (cmd == "restart") {

@@ -465,8 +465,6 @@ Status status() {
   s.umetrack_models = umetrack_models_built();
   s.models_building = models_building();
   s.hand_model = driver_setting("hand_model", kDefaultHandModel);
-  s.hand_scale = std::atoi(driver_setting("hand_scale", "100").c_str());
-  if (s.hand_scale < kHandScaleMin || s.hand_scale > kHandScaleMax) s.hand_scale = 100;
   s.handview_running = !pids_named("framehands-hand").empty();  // comm is cut to 15 characters
   s.restart_needed = s.steamvr_running && (s.cfg.enabled ? !(s.camtap_loaded && s.driver_loaded)
                                                           : (s.camtap_loaded || s.driver_loaded));
@@ -483,7 +481,7 @@ json status_json(const Status& s) {
           {"tracker", {{"running", s.tracker_running}, {"model", s.tracker_model}, {"log", logs_dir() + "/tracker.log"}}},
           {"camtap", {{"on", s.camtap_on}, {"loaded", s.camtap_loaded}}},
           {"driver", {{"registered", s.driver_registered}, {"loaded", s.driver_loaded}, {"path", driver_dir()}}},
-          {"hands", {{"model", s.hand_model}, {"scale", s.hand_scale}, {"drawn", s.handview_running}, {"choices", kHandModels}}},
+          {"hands", {{"model", s.hand_model}, {"drawn", s.handview_running}, {"choices", kHandModels}}},
           {"models", {{"umetrack", s.umetrack_models}, {"building", s.models_building}, {"folder", umetrack_dir()}}}};
 }
 

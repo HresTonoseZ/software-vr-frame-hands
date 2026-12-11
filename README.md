@@ -16,8 +16,7 @@ FrameAwake and FrameFX. **Gestures are off for now** (`gestures = 0` in `driver.
 gesture clicks anything; they will come back reworked.
 
 - A Steam-style window with large controls and controller haptics. Open it from the **+** menu.
-- **Hands**: pick the hand you see in the dashboard: bones, a ghost hand, a solid hand or Valve's glove,
-  and its size.
+- **Hands**: pick the hand you see in the dashboard: bones, a ghost hand, a solid hand or Valve's slim glove.
 - **Hand tracking** on and off with one switch. Tracking runs while the window is open; closing it
   stops tracking. **Start with the headset**: the window opens when SteamVR starts.
 - **UmeTrack's models** are built on the headset with one button (a few minutes; nothing to install on a PC).
@@ -90,7 +89,6 @@ framehands enable | disable | toggle [--restart-steamvr]
 framehands autostart on | off        # open the window (and so tracking) when SteamVR starts
 framehands restart-steamvr           # loads / unloads the camera tap and the driver
 framehands hands ghost               # the hand you see: off | capsules | ghost | solid | glove
-framehands hand-scale 110            # the hand's size in % (70-130)
 framehands restart                   # restart the tracker
 framehands models build              # build UmeTrack's models on the headset
 framehands apply | release           # start tracking / stop it (the window does this)
