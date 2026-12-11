@@ -64,6 +64,8 @@ class Panel {
   void set_autostart(bool on);
   void save_ui();  // remembers the open page
   void start_update();
+  void draw_update_progress();
+  std::string update_progress_file() const;
   void toast(const std::string& text, double seconds = 3.0);
   std::string status_line(int* level) const;  // level: 0 off, 1 ok, 2 warning
 
@@ -99,5 +101,8 @@ class Panel {
   std::string last_error_;
   std::string toast_;
   double toast_until_s_ = 0;
+  bool updating_ = false;  // the updater runs: About shows its progress
+  std::string update_progress_;
+  double update_read_s_ = 0;
   double now_s_ = 0;
 };

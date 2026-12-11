@@ -1,5 +1,7 @@
 #include "panel.h"
 
+#include "autostart.h"
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -138,11 +140,34 @@ void Panel::restart_steamvr() {
 
 // The updater closes this window, installs and opens it again.
 void Panel::start_update() {
+  std::remove(update_progress_file().c_str());
   const std::string cmd = "setsid '" + exe_dir_ + "/framehands' update --install >/dev/null 2>&1 < /dev/null &";
-  if (std::system(cmd.c_str()) == 0)
-    toast("Updating... FrameHands will reopen", 10.0);
-  else
-    toast("Could not start the update");
+  updating_ = std::system(cmd.c_str()) == 0;
+  toast(updating_ ? "Updating... FrameHands will reopen" : "Could not start the update", 10.0);
+}
+
+// The updater's progress (update.sh writes it): "downloading PERCENT", "installing", "done", "failed MESSAGE".
+std::string Panel::update_progress_file() const { return autostart::runtime_dir("framehands") + "/update.progress"; }
+
+void Panel::draw_update_progress() {
+  const std::string& p = update_progress_;
+  float frac = 0.0f;
+  std::string label = "Starting the update...";
+  if (p.rfind("downloading ", 0) == 0) {
+    const int pc = std::clamp(std::atoi(p.c_str() + 12), 0, 100);
+    frac = pc / 100.0f;
+    label = "Downloading the update... " + std::to_string(pc) + "%";
+  } else if (p == "installing" || p == "done") {
+    frac = 1.0f;
+    label = "Installing... this window closes and opens again by itself";
+  }
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 a = ImGui::GetCursorScreenPos();
+  const float w = std::min(ImGui::GetContentRegionAvail().x, 720.0f), bh = 14.0f;
+  dl->AddRectFilled(a, ImVec2(a.x + w, a.y + bh), kTrack, bh * 0.5f);
+  if (frac > 0.0f) dl->AddRectFilled(a, ImVec2(a.x + std::max(bh, w * frac), a.y + bh), kAccent, bh * 0.5f);
+  advance_to(a.x, a.y + bh + 18);
+  note(label.c_str(), 0);
 }
 
 void Panel::toast(const std::string& text, double seconds) {
@@ -498,7 +523,9 @@ void Panel::page_about() {
   else if (upd_.state == UpdateInfo::State::Done)
     text = "You have the newest version.";
   note(text.c_str(), colour);
-  if (upd_.state == UpdateInfo::State::Done && upd_.ok && upd_.available) {
+  if (updating_) {
+    draw_update_progress();
+  } else if (upd_.state == UpdateInfo::State::Done && upd_.ok && upd_.available) {
     if (button("Update now", true)) start_update();
   } else if (button(checking ? "Checking..." : "Check for updates", false) && !checking) {
     api_->check_update();
@@ -603,6 +630,22 @@ bool Panel::interact(bool pressed) {
 bool Panel::tick(double now_s) {
   now_s_ = now_s;
   bool redraw = dragging_ || scroll_vel_ != 0.0f;  // keep coasting
+  if (updating_ && now_s >= update_read_s_ + 0.2) {
+    update_read_s_ = now_s;
+    std::string p;
+    {
+      std::ifstream f(update_progress_file());
+      std::getline(f, p);
+    }
+    if (p != update_progress_) {
+      update_progress_ = p;
+      redraw = true;
+    }
+    if (p.rfind("failed ", 0) == 0) {
+      updating_ = false;
+      toast("Update failed: " + p.substr(7), 8.0);
+    }
+  }
 
   const unsigned g = api_->generation();
   if (g != seen_gen_) {
