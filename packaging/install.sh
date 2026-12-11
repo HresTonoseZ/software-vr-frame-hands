@@ -18,6 +18,7 @@
 #   ~/.config/systemd/user/framehands-tracker.service                 the tracker (+ a link in steamvr.service.wants
 #                                                                     with "Start with the headset")
 #   ~/.config/openvr/openvrpaths.vrpath        one entry in external_drivers: app/driver/framehands
+#   ~/.config/openvr/config/framehands/        an empty folder SteamVR makes when it loads the driver
 #   /run/user/<uid>/framehands*                sockets and markers in RAM, gone after reboot
 #   ~/.cache/framehands-modelbuild/            only while UmeTrack's models are being built
 # Names: "FrameHands" where people read it (window, menu, desktop shortcut),
@@ -124,6 +125,8 @@ app_uninstall_extra() {
   rm -f "${RUN_DIR:?}/${APP:?}-camtap.sock" "${RUN_DIR:?}/${APP:?}-camtap.loaded" \
         "${RUN_DIR:?}/${APP:?}-tracker.model" "${RUN_DIR:?}/${APP:?}-tracker.model.tmp"
   rm -rf "${MODELBUILD:?}"
+  # SteamVR makes an empty settings folder for every driver it loads.
+  rmdir "${XDG_CONFIG_HOME:-$HOME/.config}/openvr/config/$APP" 2>/dev/null || true
 }
 
 app_option() { return 1; }  # no options of its own

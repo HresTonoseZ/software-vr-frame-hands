@@ -125,6 +125,7 @@ The tracker runs while the window is open; with **Start with the headset** it st
 | `~/.config/systemd/user/framehands-tracker.service` | only while hand tracking is on: the tracker |
 | `~/.config/systemd/user/steamvr.service.wants/framehands-tracker.service` | only with **Start with the headset** |
 | `~/.config/openvr/openvrpaths.vrpath` | only while hand tracking is on: one entry in `external_drivers` |
+| `~/.config/openvr/config/framehands/` | an empty folder SteamVR makes when it loads the driver |
 | `/run/user/<uid>/framehands*` | sockets and markers in RAM, gone after a reboot |
 | `~/.cache/framehands-modelbuild/` | only while UmeTrack's models are being built |
 
