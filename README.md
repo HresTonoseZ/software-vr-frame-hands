@@ -149,6 +149,7 @@ if it had camtap or the driver loaded.
 |---|---|
 | `src/` | core: hand tracking on and off, autostart, the API (`main.cpp`) |
 | `panel/` | the window |
+| `tools/` | `make_icon.py`: the icon, in one style with FrameAwake's, FrameFX's and FrameHands' |
 | `engine/` | from UmeFrame: camtap, the tracker, the SteamVR driver, the hand view and their tests |
 | `tracking/` | the MediaPipe lite models and the scripts that build UmeTrack's models |
 | `config/` | default `handtracking.conf` and `driver.txt` |

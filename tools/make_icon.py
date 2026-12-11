@@ -1,69 +1,110 @@
-"""Draws panel/icon.png (256x256): an open hand with its tracked fingertips, in FrameAwake's and FrameFX's palette.
-No dependencies."""
+"""Draws panel/icon.png: FrameAwake's, FrameFX's and FrameHands' icons in one style (the dark rounded tile, blue
+strokes of one weight, white accents). The same file in all three repositories.
+
+  python tools/make_icon.py awake|fx|hands panel/icon.png    one 256x256 RGBA icon
+  python tools/make_icon.py preview OUT.png                  all three side by side
+No dependencies.
+"""
 import math, struct, sys, zlib
 
 N, SS = 256, 4
 BG, ACC, WHITE = (23, 25, 30), (26, 159, 255), (240, 244, 248)
+STROKE = 6.5  # half the line width, the same in all three
 
-def inside_rounded(x, y, r=56):
+
+def seg_d(x, y, ax, ay, bx, by):
+    vx, vy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)))
+    return math.hypot(x - ax - t * vx, y - ay - t * vy)
+
+
+def tile(x, y, r=56):
     cx = min(max(x, r), N - r); cy = min(max(y, r), N - r)
     return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
 
-def capsule(x, y, ax, ay, bx, by, r):
-    vx, vy = bx - ax, by - ay
-    t = max(0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)))
-    return (x - ax - t * vx) ** 2 + (y - ay - t * vy) ** 2 <= r * r
 
-def rounded_rect(x, y, x0, y0, x1, y1, r):
-    cx = min(max(x, x0 + r), x1 - r); cy = min(max(y, y0 + r), y1 - r)
-    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r and x0 <= x <= x1 and y0 <= y <= y1
-
-DX = 8  # the thumb sticks out left: move the hand right so it sits in the middle
-# An open hand, fingers slightly spread: (base x, top x, top y, radius); the bases sit inside the palm.
-FINGERS = [(95, 89, 76, 10.5), (117, 115, 60, 11), (139, 141, 66, 10.5), (160, 166, 86, 9.5)]
-THUMB = ((96, 172), (60, 134), 11.5)
-
-def hand(x, y):
-    # The tracked points: a white dot at each fingertip, as hand tracking sees them.
-    x -= DX
-    for _, tx, ty, r in FINGERS:
-        if (x - tx) ** 2 + (y - ty) ** 2 <= 5.2 ** 2:
-            return WHITE
-    (ax, ay), (bx, by), r = THUMB
-    if (x - bx) ** 2 + (y - by) ** 2 <= 5.2 ** 2:
-        return WHITE
-    for bx_, tx, ty, r in FINGERS:
-        if capsule(x, y, bx_, 140, tx, ty, r):
-            return ACC
-    if capsule(x, y, ax, ay, bx, by, r):
+def awake(x, y):  # FrameAwake: an open eye (as it is now, the line in the common weight)
+    def almond(scale):
+        R = 150 * scale; d = 105 * scale
+        return (x - 128) ** 2 + (y - 128 + d) ** 2 <= R * R and (x - 128) ** 2 + (y - 128 - d) ** 2 <= R * R
+    if (x - 128) ** 2 + (y - 128) ** 2 <= 28 ** 2:
+        return WHITE if (x - 139) ** 2 + (y - 117) ** 2 > 8.5 ** 2 else ACC
+    if (x - 128) ** 2 + (y - 128) ** 2 <= 44 ** 2 and almond(1.0):
         return ACC
-    if rounded_rect(x, y, 84, 124, 172, 200, 28):
+    if almond(1.0) and not almond(0.885):
         return ACC
     return None
 
-rows = []
-for py in range(N):
-    row = bytearray([0])
-    for px in range(N):
-        acc = [0.0, 0.0, 0.0, 0.0]
-        for sy in range(SS):
-            for sx in range(SS):
-                x = px + (sx + 0.5) / SS; y = py + (sy + 0.5) / SS
-                if not inside_rounded(x, y):
-                    continue
-                c = hand(x, y) or BG
-                acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]; acc[3] += 255
-        n = SS * SS
-        a = acc[3] / n
-        if a > 0:
-            row += bytes([int(acc[0] / (acc[3] / 255)), int(acc[1] / (acc[3] / 255)), int(acc[2] / (acc[3] / 255)), int(a)])
-        else:
-            row += bytes([0, 0, 0, 0])
-    rows.append(bytes(row))
 
-def chunk(t, d):
-    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+def fx(x, y):  # FrameFX: three sliders, blue tracks, white knobs
+    for ty, kx in ((84, 98), (128, 154), (172, 116)):
+        if (x - kx) ** 2 + (y - ty) ** 2 <= 17 ** 2: return WHITE
+        if seg_d(x, y, 62, ty, 194, ty) <= STROKE: return ACC
+    return None
 
-png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", N, N, 8, 6, 0, 0, 0)) \
-    + chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
-open(sys.argv[1] if len(sys.argv) > 1 else "panel/icon.png", "wb").write(png)
+
+# FrameHands: the tracked hand as hand tracking sees it, bones in blue, joints in white.
+WRIST = (128, 204)
+FINGERS = [  # knuckle, middle, tip
+    ((101, 134), (92, 100), (86, 70)),
+    ((122, 128), (120, 88), (118, 56)),
+    ((143, 130), (148, 94), (151, 64)),
+    ((162, 140), (171, 112), (177, 88)),
+]
+THUMB = ((104, 178), (82, 156), (64, 136))
+BONES = [(WRIST, f[0]) for f in FINGERS] + [(WRIST, THUMB[0])]
+for c in FINGERS + [THUMB]:
+    BONES += list(zip(c, c[1:]))
+JOINTS = [WRIST] + [j for c in FINGERS + [THUMB] for j in c]
+
+
+def hands(x, y):
+    x -= 6  # the thumb reaches further left than the little finger reaches right
+    for jx, jy in JOINTS:
+        r = 11 if (jx, jy) == WRIST else 9.5
+        if (x - jx) ** 2 + (y - jy) ** 2 <= r * r: return WHITE
+    for (ax, ay), (bx, by) in BONES:
+        if seg_d(x, y, ax, ay, bx, by) <= STROKE * 0.85: return ACC
+    return None
+
+
+def draw(fn, bg_out=None):
+    rows = []
+    for py in range(N):
+        row = []
+        for px in range(N):
+            acc = [0.0, 0.0, 0.0, 0.0]
+            for sy in range(SS):
+                for sx in range(SS):
+                    x = px + (sx + 0.5) / SS; y = py + (sy + 0.5) / SS
+                    if not tile(x, y):
+                        continue
+                    c = fn(x, y) or BG
+                    acc = [acc[0] + c[0], acc[1] + c[1], acc[2] + c[2], acc[3] + 1]
+            a = acc[3] / (SS * SS)
+            if bg_out is None:  # RGBA
+                row.append((int(acc[0] / acc[3]), int(acc[1] / acc[3]), int(acc[2] / acc[3]), int(a * 255)) if acc[3] else (0, 0, 0, 0))
+            else:
+                k = acc[3] / (SS * SS)
+                row.append(tuple(int((acc[i] / acc[3] if acc[3] else 0) * k + bg_out[i] * (1 - k)) for i in range(3)))
+        rows.append(row)
+    return rows
+
+
+def write(path, img, ct):
+    raw = b''.join(b'\0' + bytes(v for p in r for v in p) for r in img)
+    ch = lambda t, b: struct.pack('>I', len(b)) + t + b + struct.pack('>I', zlib.crc32(t + b) & 0xffffffff)
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', len(img[0]), len(img), 8, ct, 0, 0, 0))
+                           + ch(b'IDAT', zlib.compress(raw, 9)) + ch(b'IEND', b''))
+
+
+FNS = {'awake': awake, 'fx': fx, 'hands': hands}
+if sys.argv[1] == 'preview':
+    out = []
+    for bg in ((40, 42, 48), (232, 232, 232)):
+        ims = [draw(f, bg) for f in (awake, fx, hands)]
+        gap = [bg] * 24
+        out += [sum((im[y] + gap for im in ims), gap[:]) for y in range(N)] + [[bg] * (3 * N + 96)] * 24
+    write(sys.argv[2], out, 2)
+else:
+    write(sys.argv[2], draw(FNS[sys.argv[1]]), 6)
