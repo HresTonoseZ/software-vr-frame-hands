@@ -524,7 +524,7 @@ void Panel::page_hands() {
   if (!builtin && !hand_model_.empty())
     note(("Your own model is in use: " + hand_model_ + " (~/.local/share/framehands/user/hands/).").c_str(), kGreen);
   note("Switches at once. Hands from UmeFrame: Ultraleap's GenericHand (Apache-2.0) for Ghost and Solid, Valve's VR "
-       "glove (BSD-3) for the gloves. Your own rigged hand: put <name>.glb in ~/.local/share/framehands/user/hands/ "
+       "glove (BSD-3) for the glove. Your own rigged hand: put <name>.glb in ~/.local/share/framehands/user/hands/ "
        "and run: framehands hands <name>.");
 }
 
