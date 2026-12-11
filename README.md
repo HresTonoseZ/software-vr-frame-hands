@@ -10,14 +10,16 @@ Hand tracking for the **Steam Frame**.
 ## About
 
 FrameHands tracks your hands with the Steam Frame's own cameras and gives them to SteamVR: hands in the dashboard
-and in games, pinch to click, a laser to point. The tracking is taken from
+and in games, and a laser to point. The tracking is taken from
 [UmeFrame](https://github.com/Minty245/UmeFrame) and tracks exactly as UmeFrame does; FrameHands packages it like
-FrameAwake and FrameFX.
+FrameAwake and FrameFX. **Gestures are off for now** (`gestures = 0` in `driver.txt`): no pinch, fist or hand
+gesture clicks anything; they will come back reworked.
 
 - A Steam-style window with large controls and controller haptics. Open it from the **+** menu.
-- **Hands**: pick the hand you see in the dashboard: bones, a ghost hand, a solid hand or Valve's glove.
-- **Hand tracking** on and off with one switch. **Start with the headset**: tracking starts with SteamVR, also with
-  the window closed.
+- **Hands**: pick the hand you see in the dashboard: bones, a ghost hand, a solid hand or Valve's glove,
+  and its size.
+- **Hand tracking** on and off with one switch. Tracking runs while the window is open; closing it
+  stops tracking. **Start with the headset**: the window opens when SteamVR starts.
 - **UmeTrack's models** are built on the headset with one button (a few minutes; nothing to install on a PC).
 - A JSON API, so other apps and scripts can control FrameHands.
 - Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind.
@@ -85,12 +87,13 @@ switches over in one step, so a cut-off update leaves the old version working.
 ```bash
 framehands status                    # current state
 framehands enable | disable | toggle [--restart-steamvr]
-framehands autostart on | off        # tracking starts with SteamVR, also with the window closed
+framehands autostart on | off        # open the window (and so tracking) when SteamVR starts
 framehands restart-steamvr           # loads / unloads the camera tap and the driver
-framehands hands ghost               # the hand you see: off | capsules | ghost | solid | glove | glove_slim
+framehands hands ghost               # the hand you see: off | capsules | ghost | solid | glove
+framehands hand-scale 110            # the hand's size in % (70-130)
 framehands restart                   # restart the tracker
 framehands models build              # build UmeTrack's models on the headset
-framehands apply | release           # start tracking / stop it unless it starts with the headset (the window does this)
+framehands apply | release           # start tracking / stop it (the window does this)
 framehands update [--install]        # check releases for a newer version / install it
 framehands rollback                  # go back to the version before the last update
 ```
@@ -116,7 +119,7 @@ Hand tracking is four pieces, all from UmeFrame:
    (`hand_model` in `driver.txt`); your own rigged `.glb` goes in `~/.local/share/framehands/user/hands/`.
 
 SteamVR loads camtap and the driver when it starts, so turning hand tracking on or off takes one SteamVR restart.
-The tracker runs while the window is open; with **Start with the headset** it starts with SteamVR. Settings:
+The tracker runs while the window is open; **Start with the headset** opens the window when SteamVR starts. Settings:
 `~/.local/share/framehands/user/handtracking.conf` (tracker) and `driver.txt` (driver), with UmeFrame's defaults.
 
 ## Files on the headset
@@ -132,7 +135,7 @@ The tracker runs while the window is open; with **Start with the headset** it st
 | `~/.local/bin/framehands` | the API command |
 | `~/.config/systemd/user/steamvr.service.d/framehands-camtap.conf` | only while hand tracking is on: loads camtap |
 | `~/.config/systemd/user/framehands-tracker.service` | only while hand tracking is on: the tracker |
-| `~/.config/systemd/user/steamvr.service.wants/framehands-tracker.service` | only with **Start with the headset** |
+| `~/.config/systemd/user/framehands-autostart.service` | only with **Start with the headset**: opens the window |
 | `~/.config/openvr/openvrpaths.vrpath` | only while hand tracking is on: one entry in `external_drivers` |
 | `~/.config/openvr/config/framehands/` | an empty folder SteamVR makes when it loads the driver |
 | `/run/user/<uid>/framehands*` | sockets and markers in RAM, gone after a reboot |

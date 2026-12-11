@@ -43,6 +43,7 @@ class Panel {
   bool nav_item(const char* label, bool selected, float width);
   bool button(const char* label, bool primary, float width = 0, bool danger = false);
   bool switch_row(const char* label, const char* desc, bool on);
+  bool slider_row(const char* label, const char* desc, float* v, float lo, float hi, float neutral, const char* fmt);
   bool option_card(const char* title, const char* desc, bool selected, bool dim, float width, float height);
   void page_title(const char* title, const char* subtitle = nullptr);
   void section(const char* title);
@@ -81,6 +82,11 @@ class Panel {
   bool enabled_ = false;
   bool autostart_ = false;
   std::string hand_model_;
+  float hand_scale_ = 100;  // %
+  bool scale_dirty_ = false;
+  double scale_sent_s_ = 0;
+  ImGuiID step_slider_ = 0;
+  int step_bucket_ = 0;
   int saved_page_ = -1;
   double local_until_s_ = 0;
   double autostart_tap_until_s_ = 0;

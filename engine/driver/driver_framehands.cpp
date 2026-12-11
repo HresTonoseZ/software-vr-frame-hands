@@ -375,6 +375,21 @@ public:
     void update(const wire::Hand* w, const vr::TrackedDevicePose_t& hmd, int64_t ts, bool yield = false,
                 const wire::Hand* ahead = nullptr, int64_t ahead_ts = 0) {
         if (id_ == vr::k_unTrackedDeviceIndexInvalid) return;
+        // gestures = 0 (FrameHands' default for now): the hands are tracked and shown, but no pinch, fist or gesture
+        // reaches SteamVR (no clicks, grip, menu, dashboard, recenter or passthrough).
+        wire::Hand quiet, quiet_ahead;
+        auto silence = [](const wire::Hand* h, wire::Hand& out) {
+            out = *h;
+            out.buttons = 0;
+            out.gestures = 0;
+            out.grip = 0;
+            for (float& v : out.pinch) v = 0;
+            return &out;
+        };
+        if (!gestures_) {
+            if (w) w = silence(w, quiet);
+            if (ahead) ahead = silence(ahead, quiet_ahead);
+        }
         auto* in = vr::VRDriverInput();
         vr::DriverPose_t p{};
         p.qWorldFromDriverRotation = {1, 0, 0, 0};
@@ -778,6 +793,7 @@ public:
         grip_turn_deg_ = turn_deg;
     }
     void set_point_click(bool on) { point_click_ = on; }
+    void set_gestures(bool on) { gestures_ = on; }
     void set_dashboard(bool open) { dashboard_ = open; }
     // From framehands-handview (SteamVR's own answer): known = heard from it lately.
     void set_shown(bool known, bool dashboard, bool game) { shown_known_ = known, shown_dash_ = dashboard, shown_game_ = game; }
@@ -1172,6 +1188,7 @@ private:
     bool last_system_ = false, system_button_ = true;
     vr::VRInputComponentHandle_t tip_ = vr::k_ulInvalidInputComponentHandle;  // /pose/tip: the laser
     bool game_laser_aim_ = true;  // game_laser: in a game /pose/tip = Meta's pointer ray (else the device pose)
+    bool gestures_ = false;       // gestures: pinches, fist and hand gestures reach SteamVR
     bool point_click_ = false;    // pointing_click: pointing also presses the thumbstick (else only touches it)
     bool tip_ok_ = false;
     vr::VRInputComponentHandle_t grip_ = vr::k_ulInvalidInputComponentHandle, xr_grip_ = vr::k_ulInvalidInputComponentHandle,
@@ -1898,6 +1915,7 @@ private:
             std::string dp = cfg_.get_string("device_pose", "auto");
             hands_[s]->set_game_laser(cfg_.get_string("game_laser", "pointer") != "hand");
             hands_[s]->set_point_click(cfg_.get_int("pointing_click", 0) != 0);
+            hands_[s]->set_gestures(cfg_.get_int("gestures", 0) != 0);
             auto v3 = [&](const char* key) {
                 Vec3 v{0, 0, 0};
                 std::sscanf(cfg_.get_string(key, "0 0 0").c_str(), "%f %f %f", &v.x, &v.y, &v.z);

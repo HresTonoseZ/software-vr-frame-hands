@@ -4,9 +4,10 @@
 //   framehands status                   current state (JSON)
 //   framehands enable | disable | toggle [--restart-steamvr]
 //   framehands apply                    set up the saved choice and start tracking (the window does this)
-//   framehands release                  stop tracking unless it starts with the headset (the window closed)
-//   framehands autostart on|off         tracking starts with SteamVR, also with the window closed
-//   framehands hands <look>             the hand you see: off | capsules | ghost | solid | glove | glove_slim
+//   framehands release                  stop tracking (the window closed)
+//   framehands autostart on|off         open the window (and so tracking) when SteamVR starts
+//   framehands hands <look>             the hand you see: off | capsules | ghost | solid | glove
+//   framehands hand-scale <70-130>      its size in %
 //   framehands restart                  restart the tracker (after a settings or model change)
 //   framehands restart-steamvr          restart SteamVR (loads or unloads camtap and the driver)
 //   framehands models build             build UmeTrack's models on the headset (a few minutes, ~1 GB download)
@@ -18,6 +19,7 @@
 // Every API command prints one JSON object on stdout (see status_json) and
 // exits 0, or prints {"ok":false,"error":...} and exits 1 (2: bad usage).
 
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -61,9 +63,10 @@ int usage() {
       "  framehands enable | disable | toggle [--restart-steamvr]\n"
       "                                       turn hand tracking on or off; camtap and the SteamVR\n"
       "                                       driver follow when SteamVR restarts\n"
-      "  framehands autostart on|off          tracking starts with SteamVR, also with the window closed\n"
+      "  framehands autostart on|off          open the window (and so tracking) when SteamVR starts\n"
       "  framehands hands <look>              the hand you see: off, capsules (bones), ghost, solid,\n"
-      "                                       glove, glove_slim (applies at once)\n"
+      "                                       glove (applies at once)\n"
+      "  framehands hand-scale <70-130>       the hand's size in % (100 = as tracked)\n"
       "  framehands restart                   restart the tracker\n"
       "  framehands restart-steamvr           restart SteamVR now\n"
       "  framehands models build              build UmeTrack's models here (a few minutes, ~1 GB download)\n"
@@ -130,6 +133,23 @@ int build_models(bool pretty) {
   return print_status(pretty);
 }
 
+// Runs while SteamVR runs (started by the autostart unit), as FrameAwake's does: opens the window on the headset,
+// which starts tracking; when SteamVR stops, stops tracking unless the window is still open.
+int service() {
+  if (!autostart::take_lock("framehands", "service.lock")) return 0;
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGTERM);
+  sigaddset(&set, SIGINT);
+  sigaddset(&set, SIGHUP);
+  sigprocmask(SIG_BLOCK, &set, nullptr);
+  autostart::open_window("framehands", self_dir() + "/framehands");
+  int sig = 0;
+  sigwait(&set, &sig);
+  if (!autostart::lock_held("framehands", "panel.lock")) fh::release();
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -162,6 +182,7 @@ int main(int argc, char** argv) {
   if (cmd == "update") return update(install, pretty);
   if (cmd == "rollback") return rollback(pretty);
   if (cmd == "status") return print_status(pretty);
+  if (cmd == "service") return service();
 
   fh::Config c = fh::load_config();
   // The window is open: tracking runs while it is, also without autostart.
@@ -186,9 +207,19 @@ int main(int argc, char** argv) {
   if (cmd == "hands") {
     if (args.size() == 1) return print_status(pretty);
     if (args.size() != 2 || !fh::valid_hand_model(args[1]))
-      return fail("usage: framehands hands off|capsules|ghost|solid|glove|glove_slim", pretty, 2);
+      return fail("usage: framehands hands off|capsules|ghost|solid|glove", pretty, 2);
     std::string err;
     if (!fh::set_driver_setting("hand_model", args[1], &err)) return fail(err, pretty);
+    return print_status(pretty);
+  }
+  if (cmd == "hand-scale") {
+    if (args.size() == 1) return print_status(pretty);
+    char* end = nullptr;
+    const long v = args.size() == 2 ? std::strtol(args[1].c_str(), &end, 10) : 0;
+    if (args.size() != 2 || !end || *end || v < fh::kHandScaleMin || v > fh::kHandScaleMax)
+      return fail("usage: framehands hand-scale 70..130", pretty, 2);
+    std::string err;
+    if (!fh::set_driver_setting("hand_scale", std::to_string(v), &err)) return fail(err, pretty);
     return print_status(pretty);
   }
   if (cmd == "restart") {

@@ -10,7 +10,7 @@
 //   --look solid     the same hand, matte, in the Frame controllers' gray
 //   --edge-color     the ghost's outline color (default: white, mixed with the hand's color)
 //   --look capsules  rounded segments on the tracked joints
-//   --look glove     Valve's VR glove from SteamVR's samples, textured (glove_slim: its slimmer version)
+//   --look glove     Valve's VR glove from SteamVR's samples, textured
 //
 //   framehands-handview [--show hand|skeleton|both] [--look ghost|solid|capsules] [--color RRGGBB] [--edge-color RRGGBB]
 //                [--when always|dashboard]
@@ -1070,6 +1070,20 @@ void fit_quad(const debugview::HandPacket& hp, const Vec3 eyes[2], Quad& q, floa
 }
 
 // Largest joint movement between two packets, meters.
+// The hand as drawn: hand_scale grows or shrinks it about the wrist (joint 1). Positions only; the turns stay.
+debugview::HandPacket scaled(const debugview::HandPacket& hp, float k) {
+    if (std::fabs(k - 1) < 1e-4f) return hp;
+    debugview::HandPacket o = hp;
+    const float* w = hp.joints[1];
+    auto sc = [&](float p[3]) {
+        for (int i = 0; i < 3; ++i) p[i] = w[i] + k * (p[i] - w[i]);
+    };
+    for (auto& j : o.joints) sc(j);
+    for (auto& b : o.bones) sc(b);
+    sc(o.device);
+    return o;
+}
+
 float joint_move(const debugview::HandPacket& a, const debugview::HandPacket& b) {
     float m = 0;
     for (int j = 0; j < 26; ++j) m = std::max(m, distance(v3(a.joints[j]), v3(b.joints[j])));
@@ -1095,6 +1109,7 @@ struct Settings {
     std::string fit = "auto";                    // auto | skeleton | joints (hand_model_fit)
     float palm_mm = 8;                           // hand_model_palm_mm: joint-fitted hands' palm lift
     float finger_width = 1;                      // hand_model_finger_width / 100: their fingers' thickness
+    float scale = 1;                             // hand_scale / 100: the drawn hand's size, about the wrist
     float ghost_body = 0.10f, ghost_edge = 0.85f;  // hand_ghost_body, hand_ghost_edge: how see-through
     float color[3] = {}, edge[3] = {1, 1, 1};
     bool edge_set = false;
@@ -1111,7 +1126,7 @@ Settings resolve(Config& cfg, const Overrides& o) {
     std::string model = o.look.empty() ? cfg.get_string("hand_model", "ghost") : o.look;
     st.hand = model != "off";
     st.skeleton = cfg.get_bool("debug_skeleton", false);
-    // ghost, solid: Ultraleap's hand; capsules; glove, glove_slim: Valve's; anything else: your own .glb in
+    // ghost, solid: Ultraleap's hand; capsules; glove: Valve's; anything else: your own .glb in
     // ~/.local/share/framehands/user/hands/<name>.glb (or a path to one).
     if (model == "ghost" || model == "solid" || model == "capsules") st.look = model;
     else if (st.hand) st.look = "textured", st.model = model;
@@ -1124,6 +1139,7 @@ Settings resolve(Config& cfg, const Overrides& o) {
     st.fit = cfg.get_string("hand_model_fit", "auto");
     st.palm_mm = std::clamp(static_cast<float>(cfg.get_double("hand_model_palm_mm", 8)), 0.0f, 25.0f);
     st.finger_width = std::clamp(static_cast<float>(cfg.get_double("hand_model_finger_width", 100)), 70.0f, 150.0f) / 100;
+    st.scale = std::clamp(static_cast<float>(cfg.get_double("hand_scale", 100)), 70.0f, 130.0f) / 100;
     st.ghost_body = std::clamp(static_cast<float>(cfg.get_double("hand_ghost_body", 0.10)), 0.0f, 1.0f);
     st.ghost_edge = std::clamp(static_cast<float>(cfg.get_double("hand_ghost_edge", 0.85)), 0.0f, 1.0f);
     // Ghost: a pale blue glass. Solid and capsules: the Frame controllers' dark gray, a touch lighter so it reads.
@@ -1166,7 +1182,7 @@ int main(int argc, char** argv) {
     }
     if (!ov_cli.look.empty() && ov_cli.look != "ghost" && ov_cli.look != "solid" && ov_cli.look != "capsules" &&
         hand_models::find(ov_cli.look.c_str()) <= 0) {
-        std::fprintf(stderr, "framehands-handview: --look is ghost, solid, capsules, glove or glove_slim\n");
+        std::fprintf(stderr, "framehands-handview: --look is ghost, solid, capsules or glove\n");
         return 2;
     }
     Config cfg;
@@ -1388,8 +1404,9 @@ int main(int argc, char** argv) {
                 continue;
 
             // The quad sits at the hand, turned to face the eyes, kept upright, and as big as the hand needs.
+            const debugview::HandPacket cur = scaled(last[s], st.scale);
             Vec3 c{};
-            for (int j = 0; j < 26; ++j) c = c + v3(last[s].joints[j]);
+            for (int j = 0; j < 26; ++j) c = c + v3(cur.joints[j]);
             c = c * (1.0f / 26);
             Quad q;
             q.c = c;
@@ -1397,8 +1414,8 @@ int main(int argc, char** argv) {
             Vec3 up{0, 1, 0};
             q.y = normalize(up - q.z * dot(up, q.z), {0, 1, 0});
             q.x = cross(q.y, q.z);
-            if (model) fit_quad(last[s], eyes, q, model->margin, model->cuff);
-            else fit_quad(last[s], eyes, q);
+            if (model) fit_quad(cur, eyes, q, model->margin, model->cuff);
+            else fit_quad(cur, eyes, q);
             // The smallest size that fits; only step down once it fits with room, so it doesn't flicker between two.
             int z = size_i[s];
             if (q.width > size_width(z)) {
@@ -1429,7 +1446,7 @@ int main(int argc, char** argv) {
             Draw d;
             if (model) {
                 Vec3 J[26];
-                for (int j = 0; j < 26; ++j) J[j] = v3(last[s].joints[j]);
+                for (int j = 0; j < 26; ++j) J[j] = v3(cur.joints[j]);
                 // Valve's rig follows SteamVR's skeleton as games draw it (no stretching); other models are fitted to
                 // the tracked joints.
                 if (model->mesh[s].rig && st.fit != "joints") {
@@ -1438,6 +1455,13 @@ int main(int argc, char** argv) {
                         bp[b] = {v3(last[s].bones[b]), Quat{last[s].bone_rot[b][0], last[s].bone_rot[b][1],
                                                             last[s].bone_rot[b][2], last[s].bone_rot[b][3]}};
                     hand_skin::rig_matrices(model->mesh[s], bp, sl.bones_p);
+                    // hand_scale: the whole rig about the wrist (the meshes keep their proportions).
+                    const float k = st.scale, *w = last[s].joints[1];
+                    if (std::fabs(k - 1) > 1e-4f)
+                        for (int b = 0; b < 26; ++b)
+                            for (int c4 = 0; c4 < 4; ++c4)
+                                for (int r = 0; r < 3; ++r)
+                                    sl.bones_p[b][c4 * 4 + r] = k * sl.bones_p[b][c4 * 4 + r] + (c4 == 3 ? (1 - k) * w[r] : 0.0f);
                 } else {
                     hand_skin::bone_matrices(hand_skin::bones(model->mesh[s], J, st.palm_mm * 0.001f, st.finger_width), sl.bones_p);
                 }
@@ -1454,9 +1478,9 @@ int main(int argc, char** argv) {
                 d.edge[3] = st.edge_set ? 0.9f : 0.6f;
             }
             inst.clear();
-            if (want_hand && !model) hand_model(inst, last[s], st.color);
+            if (want_hand && !model) hand_model(inst, cur, st.color);
             d.under = static_cast<uint32_t>(inst.size());
-            if (want_skel) skeleton_markers(inst, last[s]);
+            if (want_skel) skeleton_markers(inst, cur);
             if (border) {
                 Vec3 hx = q.x * (q.width / 2), hy = q.y * (q.width / 2);
                 Vec3 k4[4] = {q.c - hx - hy, q.c + hx - hy, q.c + hx + hy, q.c - hx + hy};

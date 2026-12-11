@@ -208,7 +208,7 @@ int run_panel() {
   remember_window(win.id());
   UiFonts fonts = setup_imgui(win.width(), win.height());
   // Tracking runs while the window is open: start it now; it stops when the
-  // window closes unless it starts with the headset.
+  // window closes.
   ApiClient api(self_exe());
   api.run_now({"apply"});
   api.start();
@@ -246,9 +246,12 @@ int run_panel() {
 
   unlink(window_file().c_str());
   api.stop();
-  // Closing the window stops tracking unless it starts with the headset.
-  // Uninstall and rollback (wants_quit) handle it themselves.
-  if (!panel.wants_quit()) api.run_now({"release"});
+  // Closing the window stops tracking until the next start (autostart only
+  // opens the window), as in FrameAwake. Uninstall and rollback handle it themselves.
+  if (!panel.wants_quit()) {
+    autostart::stop_service("framehands");
+    api.run_now({"release"});
+  }
   ImGui_ImplOpenGL3_Shutdown();
   ImGui::DestroyContext();
   win.close();

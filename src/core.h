@@ -53,13 +53,16 @@ struct Status {
   bool models_building = false;
   bool restart_needed = false;    // SteamVR must restart for camtap / the driver to follow cfg.enabled
   std::string hand_model;         // the hand you see (hand_model in driver.txt)
+  int hand_scale = 100;           // its size in % (hand_scale)
   bool handview_running = false;  // framehands-handview draws it now
 };
 
 // The hands framehands-handview can draw (hand_model in driver.txt), in the order the window shows them.
-constexpr const char* kHandModels[] = {"off", "capsules", "ghost", "solid", "glove", "glove_slim"};
+constexpr const char* kHandModels[] = {"off", "capsules", "ghost", "solid", "glove"};
 constexpr const char* kDefaultHandModel = "ghost";
 bool valid_hand_model(const std::string& name);
+// hand_scale in driver.txt: the drawn hand's size in % (70-130).
+constexpr int kHandScaleMin = 70, kHandScaleMax = 130;
 
 // Paths.
 std::string home();
@@ -90,8 +93,8 @@ bool save_config(const Config& c);
 bool camtap_set(bool on, std::string* err);
 bool driver_set(bool on, std::string* err);
 bool tracker_unit_set(bool on, std::string* err);  // the unit file (not whether it starts with SteamVR)
-bool autostart_link(bool on, std::string* err);    // the unit in steamvr.service.wants (follows cfg)
-bool autostart_enabled();                          // the link is there
+bool autostart_link(bool on, std::string* err);    // the autostart service that opens the window (follows cfg)
+bool autostart_enabled();                          // it is on
 void tracker_start();
 void tracker_stop();
 void tracker_restart();

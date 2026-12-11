@@ -22,6 +22,7 @@ struct UiStatus {
   bool umetrack_models = false;
   bool models_building = false;
   std::string hand_model;  // the hand you see
+  int hand_scale = 100;    // its size in %
   std::string json;   // last answer, pretty-printed
   std::string error;  // last command's error, empty if it worked
 };

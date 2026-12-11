@@ -1,4 +1,5 @@
-"""Draws panel/icon.png (256x256): an open hand in FrameFX's palette. No dependencies."""
+"""Draws panel/icon.png (256x256): an open hand with its tracked fingertips, in FrameAwake's and FrameFX's palette.
+No dependencies."""
 import math, struct, sys, zlib
 
 N, SS = 256, 4
@@ -13,17 +14,30 @@ def capsule(x, y, ax, ay, bx, by, r):
     t = max(0.0, min(1.0, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)))
     return (x - ax - t * vx) ** 2 + (y - ay - t * vy) ** 2 <= r * r
 
+def rounded_rect(x, y, x0, y0, x1, y1, r):
+    cx = min(max(x, x0 + r), x1 - r); cy = min(max(y, y0 + r), y1 - r)
+    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r and x0 <= x <= x1 and y0 <= y <= y1
+
+DX = 8  # the thumb sticks out left: move the hand right so it sits in the middle
+# An open hand, fingers slightly spread: (base x, top x, top y, radius); the bases sit inside the palm.
+FINGERS = [(95, 89, 76, 10.5), (117, 115, 60, 11), (139, 141, 66, 10.5), (160, 166, 86, 9.5)]
+THUMB = ((96, 172), (60, 134), 11.5)
+
 def hand(x, y):
-    # An open palm: four fingers, a thumb and the palm, in the accent colour.
-    fingers = [(96, 78, 98, 136, 12), (123, 56, 124, 134, 12.5), (150, 62, 150, 136, 12), (176, 86, 174, 142, 11)]
-    for ax, ay, bx, by, r in fingers:
-        if capsule(x, y, ax, ay, bx, by, r):
+    # The tracked points: a white dot at each fingertip, as hand tracking sees them.
+    x -= DX
+    for _, tx, ty, r in FINGERS:
+        if (x - tx) ** 2 + (y - ty) ** 2 <= 5.2 ** 2:
+            return WHITE
+    (ax, ay), (bx, by), r = THUMB
+    if (x - bx) ** 2 + (y - by) ** 2 <= 5.2 ** 2:
+        return WHITE
+    for bx_, tx, ty, r in FINGERS:
+        if capsule(x, y, bx_, 140, tx, ty, r):
             return ACC
-    if capsule(x, y, 66, 138, 96, 172, 12):
+    if capsule(x, y, ax, ay, bx, by, r):
         return ACC
-    if 84 <= x <= 186 and 130 <= y <= 186 and capsule(x, y, 120, 150, 150, 150, 52):
-        return ACC
-    if capsule(x, y, 104, 178, 160, 178, 24):
+    if rounded_rect(x, y, 84, 124, 172, 200, 28):
         return ACC
     return None
 

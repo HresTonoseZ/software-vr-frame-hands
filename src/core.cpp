@@ -1,5 +1,7 @@
 #include "core.h"
 
+#include "autostart.h"
+
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -252,7 +254,7 @@ bool tracker_unit_set(bool on, std::string* err) {
   if (!on) {
     if (!file_exists(path)) return true;
     sh(std::string("systemctl --user stop ") + kTrackerUnit);
-    unlink(tracker_wants_link().c_str());
+    unlink(tracker_wants_link().c_str());  // older versions started the tracker with SteamVR
     unlink(path.c_str());
     rmdir((unit_dir() + "/steamvr.service.wants").c_str());  // only if empty
     sh("systemctl --user daemon-reload");
@@ -271,10 +273,7 @@ bool tracker_unit_set(bool on, std::string* err) {
       "RestartSec=3\n"
       "Nice=5\n"
       "StandardOutput=truncate:" + logs_dir() + "/tracker.log\n"
-      "StandardError=inherit\n"
-      "\n"
-      "[Install]\n"
-      "WantedBy=steamvr.service\n";
+      "StandardError=inherit\n";
   std::string old;
   if (read_text_file(path, old) && old == text) return true;
   make_dirs(logs_dir());
@@ -286,21 +285,14 @@ bool tracker_unit_set(bool on, std::string* err) {
   return true;
 }
 
-bool autostart_enabled() { return file_exists(tracker_wants_link()); }
+// "Start with the headset" is FrameAwake's autostart service: it opens the window when SteamVR starts; tracking runs
+// while the window is open (see `framehands service`).
+bool autostart_enabled() { return autostart::enabled("framehands"); }
 
 bool autostart_link(bool on, std::string* err) {
   if (on == autostart_enabled()) return true;
-  if (!on) {
-    unlink(tracker_wants_link().c_str());
-    rmdir((unit_dir() + "/steamvr.service.wants").c_str());
-    return true;
-  }
-  make_dirs(unit_dir() + "/steamvr.service.wants");
-  if (symlink(tracker_unit_path().c_str(), tracker_wants_link().c_str()) != 0) {
-    if (err) *err = "cannot enable " + std::string(kTrackerUnit);
-    return false;
-  }
-  return true;
+  return autostart::set("framehands", "FrameHands: open hand tracking with the headset",
+                        program_dir() + "/framehands service", on, err);
 }
 
 bool tracker_running() {
@@ -422,7 +414,8 @@ bool apply(const Config& c, bool run_tracker, std::string* err) {
     if (!tracker_unit_set(true, err) || !camtap_set(true, err) || !driver_set(true, err) ||
         !autostart_link(c.autostart, err))
       return false;
-    if (run_tracker || (c.autostart && steamvr_running())) tracker_start();
+    unlink(tracker_wants_link().c_str());  // older versions started the tracker with SteamVR
+    if (run_tracker) tracker_start();
   } else {
     autostart_link(false, nullptr);
     tracker_stop();
@@ -436,11 +429,10 @@ bool apply(const Config& c, bool run_tracker, std::string* err) {
   return true;
 }
 
-void release() {
-  if (!load_config().autostart) tracker_stop();
-}
+void release() { tracker_stop(); }
 
 bool remove_all(std::string* err) {
+  autostart::set("framehands", "", "", false, nullptr);
   tracker_unit_set(false, nullptr);
   camtap_set(false, nullptr);
   if (!driver_set(false, err)) return false;
@@ -473,6 +465,8 @@ Status status() {
   s.umetrack_models = umetrack_models_built();
   s.models_building = models_building();
   s.hand_model = driver_setting("hand_model", kDefaultHandModel);
+  s.hand_scale = std::atoi(driver_setting("hand_scale", "100").c_str());
+  if (s.hand_scale < kHandScaleMin || s.hand_scale > kHandScaleMax) s.hand_scale = 100;
   s.handview_running = !pids_named("framehands-hand").empty();  // comm is cut to 15 characters
   s.restart_needed = s.steamvr_running && (s.cfg.enabled ? !(s.camtap_loaded && s.driver_loaded)
                                                           : (s.camtap_loaded || s.driver_loaded));
@@ -489,7 +483,7 @@ json status_json(const Status& s) {
           {"tracker", {{"running", s.tracker_running}, {"model", s.tracker_model}, {"log", logs_dir() + "/tracker.log"}}},
           {"camtap", {{"on", s.camtap_on}, {"loaded", s.camtap_loaded}}},
           {"driver", {{"registered", s.driver_registered}, {"loaded", s.driver_loaded}, {"path", driver_dir()}}},
-          {"hands", {{"model", s.hand_model}, {"drawn", s.handview_running}, {"choices", kHandModels}}},
+          {"hands", {{"model", s.hand_model}, {"scale", s.hand_scale}, {"drawn", s.handview_running}, {"choices", kHandModels}}},
           {"models", {{"umetrack", s.umetrack_models}, {"building", s.models_building}, {"folder", umetrack_dir()}}}};
 }
 

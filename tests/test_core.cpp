@@ -62,7 +62,7 @@ int main() {
   CHECK(fh::set_driver_setting("hand_color", "303132", nullptr));
   CHECK(fh::driver_setting("hand_color", "auto") == "303132");
   CHECK(fh::driver_setting("missing", "def") == "def");
-  CHECK(fh::valid_hand_model("glove_slim") && !fh::valid_hand_model("../x"));
+  CHECK(fh::valid_hand_model("glove") && !fh::valid_hand_model("../x"));
 
   // UmeTrack's models count as built only when all three files are there.
   CHECK(!fh::umetrack_models_built());
