@@ -138,6 +138,12 @@ void ApiClient::exec(const std::vector<std::string>& args) {
     status_.models_building = m.value("building", false);
     const nlohmann::json& h = j.contains("hands") ? j["hands"] : none;
     status_.hand_model = h.value("model", std::string("ghost"));
+    const nlohmann::json& pc = j.contains("pc") && j["pc"].is_object() ? j["pc"] : none;
+    status_.pc_address = pc.value("address", std::string());
+    status_.pc_running = pc.value("running", std::string());
+    status_.pc_installed = pc.value("installed", std::string());
+    status_.pc_update = pc.value("update", std::string());
+    status_.pc_asked = pc.value("asked", std::string());
     status_.json = j.dump(2);
   }
   gen_.fetch_add(1);

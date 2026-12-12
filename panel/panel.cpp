@@ -146,7 +146,10 @@ void Panel::start_update() {
   toast(updating_ ? "Updating... FrameHands will reopen" : "Could not start the update", 10.0);
 }
 
-// The updater's progress (update.sh writes it): "downloading PERCENT", "installing", "done", "failed MESSAGE".
+// The updater's progress (update.sh writes it): "downloading PERCENT", "installing", "done", "failed MESSAGE"; in
+// between, the PC's driver going first (pc_update.sh): "pc asking", "pc downloading PERCENT", "pc installing",
+// "pc restarting" (its SteamVR restarts to load the new driver; the stream drops meanwhile), "pc reconnect" (waits
+// for you to connect to the PC again), "pc done".
 std::string Panel::update_progress_file() const { return autostart::runtime_dir("framehands") + "/update.progress"; }
 
 void Panel::draw_update_progress() {
@@ -157,6 +160,21 @@ void Panel::draw_update_progress() {
     const int pc = std::clamp(std::atoi(p.c_str() + 12), 0, 100);
     frac = pc / 100.0f;
     label = "Downloading the update... " + std::to_string(pc) + "%";
+  } else if (p.rfind("pc downloading ", 0) == 0) {
+    const int pc = std::clamp(std::atoi(p.c_str() + 15), 0, 100);
+    frac = pc / 100.0f;
+    label = "Updating the PC first... " + std::to_string(pc) + "%";
+  } else if (p == "pc restarting") {
+    frac = 1.0f;
+    label = "The PC is updated and restarts SteamVR. Please wait, do not close this window...";
+  } else if (p == "pc reconnect") {
+    frac = 1.0f;
+    label = "The PC is updated. Connect to the PC again (Steam Link); the headset's update goes on then...";
+  } else if (p == "pc asking") {
+    label = "Asking the PC to update first...";
+  } else if (p == "pc installing" || p == "pc done") {
+    frac = 1.0f;
+    label = "Updating the PC first... done";
   } else if (p == "installing" || p == "done") {
     frac = 1.0f;
     label = "Installing... this window closes and opens again by itself";
@@ -530,6 +548,38 @@ void Panel::page_about() {
   } else if (button(checking ? "Checking..." : "Check for updates", false) && !checking) {
     api_->check_update();
     upd_.state = UpdateInfo::State::Checking;
+  }
+  // The PC follows this headset's version by itself: its driver updates when told (see engine/src/common/pc_link.h).
+  if (!st_.pc_address.empty()) {
+    section("This PC");
+    const std::string mine = fh::kVersion;
+    // The PC updater's last word: "downloading 0.3.0 45", "installing 0.3.0", "ready 0.3.0", "failed 0.3.0 why".
+    std::string word, ver, rest;
+    {
+      const std::string& u = st_.pc_update;
+      const size_t a = u.find(' '), b = a == std::string::npos ? a : u.find(' ', a + 1);
+      word = u.substr(0, a);
+      if (a != std::string::npos) ver = u.substr(a + 1, b == std::string::npos ? b : b - a - 1);
+      if (b != std::string::npos) rest = u.substr(b + 1);
+    }
+    std::string line;
+    ImU32 c = 0;
+    if (word == "downloading" || word == "installing") {
+      line = "Updating FrameHands on the PC (" + st_.pc_address + ") to " + ver + "..." +
+             (word == "downloading" && !rest.empty() ? " " + rest + "%" : "");
+    } else if (st_.pc_installed == mine && st_.pc_running != mine) {
+      line = "The PC (" + st_.pc_address + ") has " + mine + " now: restart SteamVR on the PC to use it (SteamVR asks).";
+      c = kGreen;
+    } else if (st_.pc_installed == mine) {
+      line = "The PC (" + st_.pc_address + ") has the same version, " + mine + ". It follows this headset's updates.";
+    } else if (word == "failed") {
+      line = "Could not update the PC (" + st_.pc_address + ") to " + mine + ": " + rest +
+             ". It tries again in a few minutes, or run Install.bat --pc-only on the PC.";
+      c = kWarn;
+    } else {
+      line = "The PC (" + st_.pc_address + ") has " + st_.pc_installed + "; asking it to install " + mine + "...";
+    }
+    note(line.c_str(), c);
   }
   const std::string previous = previous_version(exe_dir_);
   if (!previous.empty()) {

@@ -22,6 +22,8 @@ struct UiStatus {
   bool umetrack_models = false;
   bool models_building = false;
   std::string hand_model;  // the hand you see
+  // The PC the Frame streams to, with FrameHands' PC driver ("" address: none heard from).
+  std::string pc_address, pc_running, pc_installed, pc_update, pc_asked;
   std::string json;   // last answer, pretty-printed
   std::string error;  // last command's error, empty if it worked
 };

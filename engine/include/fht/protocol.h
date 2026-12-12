@@ -48,6 +48,8 @@ enum PacketFlags : uint32_t {
                              // Frame's driver then keeps its hands out of a hand role until the PC has that side's
                              // controller (kPcHasController): Steam Link builds each PC controller once, from whatever
                              // holds the role on the Frame when it first looks, and refuses our hands.
+    kFrameDrawsHands = 1u << 4,  // the Frame's own hand view is drawing the hands now (its dashboard is open over the
+                                 // stream): a PC's hand view hides its own, or you would see two
     kAhead = 1u << 2,  // a look-ahead: the hands one camera frame after the packet with the same sequence, predicted
                        // by Meta's motion model (timestamp = that later moment). Sent right after the real packet;
                        // drivers blend towards it instead of waiting a frame (interp_lookahead).
@@ -107,10 +109,12 @@ struct HeadPose {
     uint8_t valid;
     uint8_t controller_held;  // bit 0 left, bit 1 right: the Frame's driver sees a controller in that hand;
                               // bit 2 left, bit 3 right: it's resting there, so look for that hand
-    uint8_t controller_pos_valid;  // (version 2) bit 0 left, bit 1 right: controller_pos is set
+    uint8_t controller_pos_valid;  // (version 2) bit 0 left, bit 1 right: controller_pos is set; bit 7
+                                   // (kHeadFrameDrawsHands): the Frame's hand view is drawing the hands
     uint8_t pc_controllers;  // (was reserved, 0) from the PC's driver: bit 0 left, bit 1 right, it has a controller there
     float controller_pos[2][3];    // (version 2) the controllers' positions, world (tracking universe), meters
 };
+constexpr uint8_t kHeadFrameDrawsHands = 1u << 7;  // in HeadPose::controller_pos_valid
 constexpr size_t kHeadPoseV1Size = 48;  // up to controller_pos: what older drivers send
 
 // The PC's driver announces itself on the local network (broadcast to the head-pose port every 2 s), so fht-trackerd

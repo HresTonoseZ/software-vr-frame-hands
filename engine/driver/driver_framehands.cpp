@@ -17,13 +17,19 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#undef near  // old Windows macros that clash with names in the shared code
+#undef far
+#else
 #include <csignal>
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -34,6 +40,7 @@
 #include "common/pacing.h"
 #include "common/udp.h"
 #include "common/paths.h"
+#include "common/pc_link.h"
 #include "fht/debug_view.h"
 #include "gestures/angular_velocity.h"
 #include "output/controller_handover.h"
@@ -63,9 +70,44 @@ void log(const char* fmt, ...) {
     vr::VRDriverLog()->Log((std::string("[framehands] ") + buf).c_str());
 }
 
-fs::path settings_path() { return fs::path(home_path(kDriverConfig)); }
+// The Frame: ~/.local/share/framehands/user/driver.txt. A PC: %LOCALAPPDATA%\FrameHands\driver.txt.
+fs::path settings_path() {
+#ifdef _WIN32
+    if (const char* la = std::getenv("LOCALAPPDATA")) return fs::path(la) / "FrameHands" / "driver.txt";
+#endif
+    return fs::path(home_path(kDriverConfig));
+}
 
 vr::HmdQuaternion_t to_vr(Quat q) { return {q.w, q.x, q.y, q.z}; }
+
+#ifndef FRAMEHANDS_VERSION
+#define FRAMEHANDS_VERSION "0.0.0"
+#endif
+constexpr const char* kDriverVersion = FRAMEHANDS_VERSION;  // project(VERSION) in CMakeLists.txt
+
+// The driver folder (bin/<platform>/driver_framehands.* is three levels down), "" if unknown.
+fs::path driver_root() {
+#ifdef _WIN32
+    HMODULE h = nullptr;
+    wchar_t buf[MAX_PATH * 2] = {};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&driver_root), &h) ||
+        !GetModuleFileNameW(h, buf, static_cast<DWORD>(std::size(buf))))
+        return {};
+    return fs::path(buf).parent_path().parent_path().parent_path();
+#else
+    return {};
+#endif
+}
+
+// First line of a small text file, "" if none.
+std::string first_line(const fs::path& p) {
+    std::ifstream f(p);
+    std::string l;
+    std::getline(f, l);
+    while (!l.empty() && (l.back() == '\r' || l.back() == ' ')) l.pop_back();
+    return l;
+}
 
 // OpenVR 2.12+ pose components: a pose input set relative to the device pose every frame. Steam Link's hand tracking
 // puts its laser (and cone) on /pose/tip this way, so the device pose can stay the hand's own (overlays pinned to the
@@ -611,7 +653,7 @@ public:
                 if (!std::isfinite(n) || std::fabs(n - 1.0f) > 0.01f || !std::isfinite(vb[b].position.v[0])) { ++skel_bad_; break; }
             }
             skel_last_ = bones;
-            if (debug_view_) send_debug(true, hs, bones, dev);
+            if (debug_view_) send_debug(!debug_hidden_, hs, bones, dev);
         } else {
             filters_ready_ = false;
             aim_meta_ready_ = false;
@@ -737,6 +779,7 @@ public:
     void set_max_speed(float mps) { max_speed_ = mps > 0 ? mps : 3.5f; }
 
     // Debug skeleton view (debug_skeleton = 1): send this hand's joints and SteamVR skeleton to framehands-handview.
+    void set_debug_hidden(bool hidden) { debug_hidden_ = hidden; }
     void set_debug_view(bool on) {
         if (on && !debug_view_) {
             std::string err;
@@ -1224,6 +1267,7 @@ private:
     // to hide, only the prediction's noise), and easing the step when the real frame replaces the prediction.
     float max_speed_ = 3.5f;
     bool debug_view_ = false, debug_ok_ = false, debug_was_valid_ = false;
+    bool debug_hidden_ = false;  // PC: the Frame draws the hands itself now (kFrameDrawsHands): hand view hidden
     UdpSocket debug_tx_;        // cap on the shown hand's velocity (max_hand_speed_mps; Meta's preset value)
     float look_ease_ms_ = 30, look_still_ = 0.05f, look_full_ = 0.20f;
     float look_speed_ = 0;          // smoothed wrist speed of the real (smoothed) frames, m/s
@@ -1398,6 +1442,8 @@ public:
             vr::VRServerDriverHost()->TrackedDeviceAdded(hands_[s]->serial(), vr::TrackedDeviceClass_Controller, dev);
         }
         apply_hand_settings();
+        if (!on_frame_) remove_old_files();
+        log("FrameHands driver %s", kDriverVersion);
         running_ = true;
         rx_ = std::thread([this] { receive_loop(); });
         log("listening on UDP %u", static_cast<unsigned>(port_));
@@ -1407,6 +1453,11 @@ public:
     void Cleanup() override {
 #ifndef _WIN32
         if (handview_pid_ > 0) kill(handview_pid_, SIGTERM);  // it also quits by itself when SteamVR does
+#else
+        // It quits by itself when SteamVR does; closing the job ends it if it hasn't (kill-on-close).
+        if (handview_proc_) CloseHandle(handview_proc_);
+        if (handview_job_) CloseHandle(handview_job_);
+        handview_proc_ = handview_job_ = nullptr;
 #endif
         running_ = false;
         sock_.close();
@@ -1558,6 +1609,10 @@ public:
         vr::TrackedDevicePose_t hmd_now{};
         vr::VRServerDriverHost()->GetRawTrackedDevicePoses(0, &hmd_now, 1);
         head_history_.add(now, hmd_now);
+        if (!on_frame_ && head_port_ > 0 && now - hello_at_ >= std::chrono::seconds(2)) {
+            hello_at_ = now;
+            announce();
+        }
         if (head_port_ > 0) {
             wire::HeadPose hp{};
             hp.magic = wire::kHeadMagic;
@@ -1574,6 +1629,7 @@ public:
             if (!on_frame_)
                 for (int k = 0; k < 2; ++k)
                     if (ctl_[k] != vr::k_unTrackedDeviceIndexInvalid) hp.pc_controllers |= static_cast<uint8_t>(1 << k);
+            if (on_frame_ && st_known_ && st_drawing_) hp.controller_pos_valid |= wire::kHeadFrameDrawsHands;
             // Where the controllers are, so the tracker can ignore finds of the hand holding one.
             for (int k = 0; k < 2; ++k)
                 if (ctl_have_[k]) {
@@ -1654,6 +1710,9 @@ public:
         // and the hands come back as soon as the PC has them. Without it, a tracked hand at stream start meant that
         // side's controller never reached the PC, though it had been on all along (Minty, 2026-12-03).
         bool streaming = on_frame_ && fresh && (pkt.flags & wire::kPcStreaming) != 0;
+        if (!on_frame_ && fresh)  // the Frame's own hand view is showing (its dashboard over the stream): not ours too
+            for (auto& h : hands_)
+                if (h) h->set_debug_hidden((pkt.flags & wire::kFrameDrawsHands) != 0);
         if (on_frame_ && fresh) {
             if (streaming && !stream_on_) stream_since_ = now;
             stream_on_ = streaming;
@@ -1812,9 +1871,176 @@ public:
     }
 
 private:
+    // PC: tell the Frame's tracker we're here (wire::Hello to its head-pose port), every 2 s, so it sends us the hands
+    // without an address in its config. Broadcast on the network (255.255.255.255 and each of this PC's /24 networks:
+    // Windows sends the limited broadcast on one interface only), and to frame_host if set.
+    void announce() {
+        wire::Hello hi{};
+        hi.magic = wire::kHelloMagic;
+        hi.version = 1;
+        hi.size = sizeof(hi);
+        auto now = std::chrono::steady_clock::now();
+        if (local_ips_.empty() || now - local_ips_at_ > std::chrono::seconds(30)) {  // DHCP, another network
+            local_ips_ = UdpSocket::local_ipv4();
+            local_ips_at_ = now;
+        }
+        bool sent = head_tx_.send_to(&hi, sizeof(hi), 0xFFFFFFFFu, head_port_);
+        for (uint32_t ip : local_ips_) sent = head_tx_.send_to(&hi, sizeof(hi), ip | 0xFFu, head_port_) || sent;
+        if (frame_host_ != frame_host_used_) {
+            frame_host_used_ = frame_host_;
+            hello_fixed_.close();
+            hello_fixed_on_ = false;
+            std::string err;
+            if (!frame_host_.empty()) {
+                hello_fixed_on_ = hello_fixed_.connect(frame_host_, head_port_, err);
+                if (!hello_fixed_on_) log("frame_host: %s", err.c_str());
+            }
+        }
+        if (hello_fixed_on_) sent = hello_fixed_.send(&hi, sizeof(hi)) || sent;
+        // Our version (and an update in progress) to the Frame we get hands from: it asks us to update when the
+        // headset has another version (see common/pc_link.h).
+        pclink::Info info = version_info();
+        if (uint32_t to = hand_sender_.load()) {
+            std::string text = pclink::format_info(info);
+            head_tx_.send_to(text.data(), text.size(), to, head_port_);
+        }
+        // Updated while SteamVR runs: SteamVR's own "restart required" prompt (once per version), so the new driver
+        // is in use as soon as the user agrees.
+        pclink::UpdateState us = pclink::parse_state(info.update);
+        if (us.word == "ready" && us.version == info.installed && us.version != info.running &&
+            us.version != restart_asked_) {
+            restart_asked_ = us.version;
+            std::string why = "FrameHands was updated to " + us.version + ": restart SteamVR to use it";
+            log("%s", why.c_str());
+            vr::VRServerDriverHost()->RequestRestart(why.c_str(), nullptr, nullptr, nullptr);
+        }
+        if (!hello_logged_) {
+            hello_logged_ = true;
+            log("announcing this PC to the Frame's tracker on UDP %u every 2 s (%s%s%s)", static_cast<unsigned>(head_port_),
+                sent ? "broadcast" : "sending failed", frame_host_.empty() ? "" : ", and to ", frame_host_.c_str());
+        }
+    }
+
+    pclink::Info version_info() {
+        pclink::Info i;
+        i.running = kDriverVersion;
+        fs::path root = driver_root();
+        std::string inst = root.empty() ? "" : first_line(root / "VERSION");
+        i.installed = pclink::valid_version(inst) ? inst : i.running;
+        std::string st = root.empty() ? "" : first_line(root / "update.state");
+        i.update = st.empty() ? "idle" : st;
+        return i;
+    }
+
+    // "Install this version" from the Frame (receive thread). PC only: runs the updater in the driver folder
+    // (update.ps1: downloads that release's PC driver, checks it, puts it in place for SteamVR's next start). Taken
+    // only from the Frame we get hands from, never while an update runs, and the same version not again within 20 s
+    // (the tracker paces its own asking).
+    void update_requested(uint32_t from, const std::string& version) {
+#ifdef _WIN32
+        if (on_frame_ || !from || from != hand_sender_.load()) return;
+        pclink::Info i = version_info();
+        if (version == i.installed) return;
+        auto now = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> l(update_m_);
+        if (updater_) {
+            DWORD code = 0;
+            if (GetExitCodeProcess(updater_, &code) && code == STILL_ACTIVE) return;
+            CloseHandle(updater_);
+            updater_ = nullptr;
+        }
+        if (version == update_asked_ && now - update_asked_at_ < std::chrono::seconds(20)) return;
+        update_asked_ = version;
+        update_asked_at_ = now;
+        fs::path script = driver_root() / "update.ps1";
+        if (!fs::exists(script)) {
+            log("update to %s asked by the Frame, but %s is missing", version.c_str(), script.string().c_str());
+            return;
+        }
+        std::wstring cmd = L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
+                           script.wstring() + L"\" -Version " + std::wstring(version.begin(), version.end());
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        // Out of SteamVR's job if it has one: the updater restarts SteamVR, so it must outlive it.
+        const DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+        const std::wstring dir = driver_root().wstring();
+        BOOL started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, flags | CREATE_BREAKAWAY_FROM_JOB,
+                                      nullptr, dir.c_str(), &si, &pi);
+        if (!started) started = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, flags, nullptr, dir.c_str(), &si, &pi);
+        if (started) {
+            CloseHandle(pi.hThread);
+            updater_ = pi.hProcess;
+            log("the Frame has FrameHands %s (this PC: %s): updating the PC driver (log: %s)", version.c_str(),
+                i.installed.c_str(), (driver_root() / "update.log").string().c_str());
+        } else {
+            log("could not start the updater (error %lu)", static_cast<unsigned long>(GetLastError()));
+        }
+#else
+        (void)from;
+        (void)version;
+#endif
+    }
+
+    // PC: the headset's hand look (receive thread), for framehands-handview.exe: written to headset_look.txt next to
+    // driver.txt when it changes. Only from the Frame we get hands from.
+    void headset_look(uint32_t from, const pclink::Look& look) {
+        if (on_frame_ || !from || from != hand_sender_.load()) return;
+        std::string text = "# The headset's hand look, written by FrameHands' driver (settings in driver.txt win).\n";
+        std::string model;
+        for (const auto& kv : look) {
+            text += kv.first + " = " + kv.second + "\n";
+            if (kv.first == "hand_model") model = kv.second;
+        }
+        {
+            std::lock_guard<std::mutex> l(look_m_);
+            headset_model_ = model;
+            if (text == look_written_) return;
+            look_written_ = text;
+        }
+        fs::path p = settings_path().parent_path() / "headset_look.txt", tmp = p;
+        tmp += ".tmp";
+        std::error_code ec;
+        fs::create_directories(p.parent_path(), ec);
+        {
+            std::ofstream f(tmp, std::ios::trunc);
+            if (!f) return;
+            f << text;
+        }
+        fs::rename(tmp, p, ec);
+        if (ec) log("could not write %s: %s", p.string().c_str(), ec.message().c_str());
+        else log("hand look from the Frame: %s", model.empty() ? "its defaults" : model.c_str());
+    }
+
+    // PC: an update replaces files SteamVR had open by renaming them to *.old; gone at the next start.
+    // At start, also: an update SteamVR's exit cut off says so (it never finished).
+    void remove_old_files() {
+        fs::path root = driver_root();
+        if (root.empty()) return;
+        std::error_code ec;
+        pclink::UpdateState us = pclink::parse_state(first_line(root / "update.state"));
+        if (us.word == "downloading" || us.word == "installing") {
+            std::ofstream(root / "update.state", std::ios::trunc) << "failed " << us.version << " interrupted\n";
+        }
+        for (auto it = fs::recursive_directory_iterator(root, ec); !ec && it != fs::recursive_directory_iterator();
+             it.increment(ec))
+            if (it->is_regular_file(ec) && it->path().extension() == ".old") fs::remove(it->path(), ec);
+    }
+
     void load_settings(bool first) {
         if (first) cfg_.load(settings_path());  // missing file = defaults
         if (first) log("FrameHands driver, settings in %s", settings_path().string().c_str());
+        if (first) {
+            // runs_on: auto (a Windows build is on a PC, a Linux one on the Frame), frame or pc. Read at start.
+#ifdef _WIN32
+            const bool pc_build = true;
+#else
+            const bool pc_build = false;
+#endif
+            std::string where = cfg_.get_string("runs_on", "auto");
+            on_frame_ = where == "frame" ? true : where == "pc" ? false : !pc_build;
+            log("running on %s", on_frame_ ? "the Frame" : "a PC: the hands come from the Frame's tracker over the network");
+        }
         enabled_ = cfg_.get_bool("enabled", true);
         port_ = static_cast<uint16_t>(cfg_.get_int("port", wire::kDefaultPort));
         stale_ms_ = cfg_.get_int("stale_ms", 200);
@@ -1826,6 +2052,7 @@ private:
         use_room_space_ = cfg_.get_bool("use_room_space_hands", true);
         pc_detect_controllers_ = cfg_.get_bool("pc_detect_controllers", false);
         head_port_ = static_cast<uint16_t>(cfg_.get_int("head_pose_port", wire::kDefaultHeadPort));
+        frame_host_ = cfg_.get_string("frame_host", "");  // PC: also announce to this address (no broadcasts)
         assumed_capture_to_send_s_ = cfg_.get_int("assumed_frame_latency_ms", 40) * 1e-3;
         controllers_with_hands_ = cfg_.get_bool("controllers_with_hands", true);
         HeldSettings hs;
@@ -1939,6 +2166,16 @@ private:
             uint32_t from = 0;
             int n = sock_.recv(buf, sizeof(buf), 100, &from);
             if (n <= 0) continue;
+            std::string want;
+            if (pclink::parse_update(buf, n, want)) {
+                update_requested(from, want);
+                continue;
+            }
+            pclink::Look look;
+            if (pclink::parse_look(buf, n, look)) {
+                headset_look(from, look);
+                continue;
+            }
             wire::Packet p;
             if (!read_packet(buf, n, p)) {
                 if (bad++ % 500 == 0) log("ignored %d-byte packet (wrong program or version?)", n);
@@ -1990,8 +2227,9 @@ private:
         }
     }
 
-    // The hand model on the Frame (hand_model in driver.txt): drawn by framehands-handview, which the Frame's driver starts
-    // with SteamVR and which reads its look from driver.txt too. The PC has no framehands-handview.
+    // The hand model (hand_model in driver.txt): drawn by framehands-handview, which this driver starts with SteamVR
+    // (the Frame's, or a PC's: framehands-handview.exe next to the driver DLL) and which reads its look from driver.txt
+    // too.
     // interp_velocity, interp_angular_velocity, interp_velocity_window_ms: auto (default) differs by where we run.
     // Over Steam Link SteamVR predicts much further ahead, so the velocity's small wobbles were multiplied into a
     // vibrating hand (Minty, 2026-12-07: velocity off "completely solved it" but felt laggy). On a PC auto = velocity
@@ -2014,6 +2252,10 @@ private:
 
     bool hand_model_wanted() {
         std::string m = cfg_.get_string("hand_model", "ghost");
+        if (!on_frame_ && !cfg_.has("hand_model")) {  // a PC follows the headset's look
+            std::lock_guard<std::mutex> l(look_m_);
+            if (!headset_model_.empty()) m = headset_model_;
+        }
         // Read by framehands-handview; asked here too so they aren't reported as unknown settings.
         cfg_.get_string("hand_color", "auto");
         cfg_.get_string("hand_edge_color", "auto");
@@ -2023,14 +2265,70 @@ private:
         cfg_.get_double("hand_model_finger_width", 100);
         cfg_.get_double("hand_ghost_body", 0.10);
         cfg_.get_double("hand_ghost_edge", 0.85);
-        return on_frame_ && m != "off";
+        return m != "off";
     }
 
-    // Start framehands-handview (Frame only) while the hand model or the debug skeleton is on, and again if it stops; it
-    // quits when SteamVR does, or by itself when both are turned off. Its output goes to framehands-handview.log next to it.
+    // Start framehands-handview while the hand model or the debug skeleton is on, and again if it stops; it quits when
+    // SteamVR does, or by itself when both are turned off. Its output: logs/handview.log on the Frame, handview.log in
+    // the driver folder on a PC.
     void manage_handview(std::chrono::steady_clock::time_point now) {
 #ifdef _WIN32
-        (void)now;
+        if (handview_proc_) {
+            DWORD code = 0;
+            if (WaitForSingleObject(handview_proc_, 0) == WAIT_OBJECT_0) {
+                GetExitCodeProcess(handview_proc_, &code);
+                bool quick = now - handview_started_ < std::chrono::seconds(20);
+                log("framehands-handview stopped (exit %lu)%s", static_cast<unsigned long>(code),
+                    quick ? "; see handview.log in the driver folder" : "");
+                handview_fails_ = quick ? handview_fails_ + 1 : 0;
+                CloseHandle(handview_proc_);
+                handview_proc_ = nullptr;
+            }
+        }
+        bool want = cfg_.get_bool("debug_skeleton", false) || hand_model_wanted();
+        if (!want || handview_proc_ || now - started_ < std::chrono::seconds(3)) return;
+        if (handview_fails_ >= 5) return;
+        if (handview_fails_ > 0 && now - handview_started_ < std::chrono::seconds(30)) return;
+        fs::path root = driver_root();
+        fs::path exe = root / "bin" / "win64" / "framehands-handview.exe";
+        if (root.empty() || !fs::exists(exe)) {
+            if (!handview_missing_logged_) log("hand model: %s isn't installed", exe.string().c_str());
+            handview_missing_logged_ = true;
+            return;
+        }
+        handview_started_ = now;
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE logh = CreateFileW((root / "handview.log").wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa,
+                                  CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        if (logh != INVALID_HANDLE_VALUE) {
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdOutput = si.hStdError = logh;
+            si.hStdInput = nullptr;
+        }
+        std::wstring cmd = L"\"" + exe.wstring() + L"\" --from-driver";
+        PROCESS_INFORMATION pi{};
+        BOOL ok = CreateProcessW(exe.wstring().c_str(), cmd.data(), nullptr, nullptr, logh != INVALID_HANDLE_VALUE,
+                                 CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, root.wstring().c_str(), &si, &pi);
+        if (logh != INVALID_HANDLE_VALUE) CloseHandle(logh);
+        if (!ok) {
+            log("hand model: couldn't start framehands-handview (error %lu)", static_cast<unsigned long>(GetLastError()));
+            ++handview_fails_;
+            return;
+        }
+        // In a job that ends it with SteamVR, even if SteamVR is killed.
+        if (!handview_job_) {
+            handview_job_ = CreateJobObjectW(nullptr, nullptr);
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
+            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if (handview_job_) SetInformationJobObject(handview_job_, JobObjectExtendedLimitInformation, &li, sizeof(li));
+        }
+        if (handview_job_) AssignProcessToJobObject(handview_job_, pi.hProcess);
+        ResumeThread(pi.hThread);
+        CloseHandle(pi.hThread);
+        handview_proc_ = pi.hProcess;
+        log("hand model: started framehands-handview (pid %lu)", static_cast<unsigned long>(pi.dwProcessId));
 #else
         if (!on_frame_) return;
         if (handview_pid_ > 0) {
@@ -2092,13 +2390,28 @@ private:
 
 #ifndef _WIN32
     pid_t handview_pid_ = 0;
+#else
+    HANDLE handview_proc_ = nullptr, handview_job_ = nullptr;
 #endif
     std::chrono::steady_clock::time_point handview_started_{};
     int handview_fails_ = 0;
     bool handview_missing_logged_ = false;
 
     Config cfg_;
-    bool on_frame_ = true;  // FrameHands runs only in the headset's own SteamVR
+    bool on_frame_ = true;  // false: in a PC's SteamVR, fed by the Frame's tracker over the network (runs_on)
+    std::string frame_host_, frame_host_used_;
+    UdpSocket hello_fixed_;
+    bool hello_fixed_on_ = false, hello_logged_ = false;
+    std::vector<uint32_t> local_ips_;
+    std::chrono::steady_clock::time_point hello_at_{}, local_ips_at_{};
+    std::mutex update_m_;  // update_requested (receive thread)
+    std::mutex look_m_;    // headset_look (receive thread)
+    std::string look_written_, headset_model_;
+    std::string update_asked_, restart_asked_;
+    std::chrono::steady_clock::time_point update_asked_at_{};
+#ifdef _WIN32
+    HANDLE updater_ = nullptr;
+#endif
     bool enabled_ = true;
     uint16_t port_ = wire::kDefaultPort;
     int stale_ms_ = 200;
@@ -2160,14 +2473,14 @@ private:
             if (n != sizeof(sp) || sp.magic != debugview::kStateMagic || sp.version != 1 || from != 0x7F000001) continue;
             got = true;
             state_heard_ = now;
-            st_known_ = true, st_dash_ = sp.dashboard != 0;
+            st_known_ = true, st_dash_ = sp.dashboard != 0, st_drawing_ = sp.drawing != 0;
             for (auto& h : hands_)
                 if (h) h->set_shown(true, sp.dashboard != 0, sp.game != 0);
         }
         // Quiet for a second (framehands-handview quit, or isn't running): back to the events.
         if (!got && state_heard_ != std::chrono::steady_clock::time_point{} && now - state_heard_ > std::chrono::seconds(1)) {
             state_heard_ = {};
-            st_known_ = false;
+            st_known_ = false, st_drawing_ = false;
             for (auto& h : hands_)
                 if (h) h->set_shown(false, false, false);
         }
@@ -2178,6 +2491,7 @@ private:
     bool controllers_with_hands_ = true, yielding_[2] = {false, false}, own_held_[2] = {false, false};
     bool no_data_ = false, streaming_controllers_first_ = true;
     bool ev_dash_ = true, st_known_ = false, st_dash_ = false;
+    bool st_drawing_ = false;  // the Frame's framehands-handview draws hands now (passed on to a PC, which then hides its own)
     int stream_state_[2] = {0, 0};
     int no_data_release_ms_ = 3000, handover_settle_ms_ = 500, stream_start_ms_ = 5000;
     bool stream_on_ = false;

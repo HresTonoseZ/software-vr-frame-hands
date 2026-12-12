@@ -46,7 +46,8 @@ struct StatePacket {
     uint32_t version = 1;
     uint8_t dashboard = 0;  // SteamVR's dashboard is open
     uint8_t game = 0;       // a scene app (a game) is running
-    uint8_t pad[2] = {0, 0};
+    uint8_t drawing = 0;    // the hand view is drawing hands now (whenever they're tracked); was padding (0)
+    uint8_t pad = 0;
 };
 static_assert(sizeof(StatePacket) == 12, "state packet layout");
 

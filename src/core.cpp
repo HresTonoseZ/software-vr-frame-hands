@@ -462,6 +462,25 @@ Status status() {
     std::string m;
     if (read_text_file(runtime_file("framehands-tracker.model"), m)) s.tracker_model = trim(m);
   }
+  if (s.tracker_running) {  // key=value lines from the tracker (see trackerd.cpp, write_pc_state)
+    std::string text;
+    if (read_text_file(runtime_file("framehands-tracker.pc"), text)) {
+      size_t pos = 0;
+      while (pos < text.size()) {
+        size_t e = text.find('\n', pos);
+        std::string line = text.substr(pos, e == std::string::npos ? std::string::npos : e - pos);
+        pos = e == std::string::npos ? text.size() : e + 1;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string k = line.substr(0, eq), v = trim(line.substr(eq + 1));
+        if (k == "address") s.pc.address = v;
+        else if (k == "running") s.pc.running = v;
+        else if (k == "installed") s.pc.installed = v;
+        else if (k == "update") s.pc.update = v;
+        else if (k == "asked") s.pc.asked = v;
+      }
+    }
+  }
   s.umetrack_models = umetrack_models_built();
   s.models_building = models_building();
   s.hand_model = driver_setting("hand_model", kDefaultHandModel);
@@ -482,7 +501,11 @@ json status_json(const Status& s) {
           {"camtap", {{"on", s.camtap_on}, {"loaded", s.camtap_loaded}}},
           {"driver", {{"registered", s.driver_registered}, {"loaded", s.driver_loaded}, {"path", driver_dir()}}},
           {"hands", {{"model", s.hand_model}, {"drawn", s.handview_running}, {"choices", kHandModels}}},
-          {"models", {{"umetrack", s.umetrack_models}, {"building", s.models_building}, {"folder", umetrack_dir()}}}};
+          {"models", {{"umetrack", s.umetrack_models}, {"building", s.models_building}, {"folder", umetrack_dir()}}},
+          {"pc", s.pc.address.empty() ? json(nullptr)
+                                      : json{{"address", s.pc.address}, {"running", s.pc.running},
+                                             {"installed", s.pc.installed}, {"update", s.pc.update},
+                                             {"asked", s.pc.asked}}}};
 }
 
 }  // namespace fh

@@ -22,6 +22,8 @@ gesture clicks anything; they will come back reworked.
 - **UmeTrack's models** are built on the headset with one button (a few minutes; nothing to install on a PC).
 - A JSON API, so other apps and scripts can control FrameHands.
 - Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind.
+- **Hands in PC games** while the Frame streams to a PC: a small SteamVR driver on the PC gets them straight from the
+  headset (Steam Link doesn't carry them). Nothing to start on the PC: SteamVR loads the driver.
 - The camera mode, the IR light and SteamVR's settings are never changed.
 
 Developer: **HresTonoseZ**
@@ -62,6 +64,8 @@ curl -fsSL https://raw.githubusercontent.com/HresTonoseZ/software-vr-frame-hands
 **`Install.bat`** and enter the headset address (Enter = `frame.local`).
 
 Both install the [latest release](https://github.com/HresTonoseZ/software-vr-frame-hands/releases/latest).
+`Install.bat` also sets up the PC (see **Hands in PC games** below); `Install.bat --pc-only` does only that,
+`Install.bat --no-pc` only the headset.
 After that, open **FrameHands** from the **+** menu:
 
 1. Turn **Hand tracking** on.
@@ -74,6 +78,41 @@ After that, open **FrameHands** from the **+** menu:
 
 Every download is checked against the release's `.sha256`. An update puts the new version next to the old one and
 switches over in one step, so a cut-off update leaves the old version working.
+
+## Hands in PC games
+
+Steam Link carries the Frame's controllers to the PC but refuses other hand devices, so FrameHands sends the hands to
+the PC itself. `Install.bat` installs the PC part:
+
+- the driver, copied to `%LOCALAPPDATA%\FrameHands\pc\framehands` and registered with SteamVR (`vrpathreg`), with
+  `framehands-handview.exe` next to it: the hand you see in SteamVR's own space and over its menus, as on the headset
+  (the driver starts it; it uses SteamVR's `openvr_api.dll` and the graphics driver's Vulkan; its log:
+  `handview.log` in the driver folder; its look follows the headset's, which the tracker sends over: `headset_look.txt` there, and `hand_model` etc.
+  in `%LOCALAPPDATA%\FrameHands\driver.txt` win; while the headset's own menu is open over the stream, the
+  headset draws the hands and the PC hides its own, so there is one pair);
+- a Windows Firewall rule letting the hands in: inbound UDP 27870 from the local network (one administrator prompt).
+
+Then just stream: SteamVR on the PC loads the driver when it starts, the driver announces the PC on the local
+network every 2 s, and the tracker on the headset sends the hands there while hand tracking is on. Games get them
+like Valve Index hands (the skeleton, and games' Index and Touch bindings remapped); a controller picked up takes
+its hand's place, as on the headset. Steam Link's own limit stays: a controller reaches the PC only if it is on when
+the stream starts.
+
+- **Updates: one button for both.** The PC follows the headset. Update now (About) updates the PC first (driver
+  and hand view), while you stream with hand tracking on (the progress bar shows it), then the headset; SteamVR on
+  the PC then restarts by itself to use it (closed as its own window's close button does, started again through
+  Steam; the stream reconnects). A PC that wasn't reachable then, or a rollback on the headset, catches up the next time
+  you stream; About shows where the PC is. The driver downloads only that
+  release's `framehands-win64.zip` from this repository's releases, checked against its `.sha256`, and only when the
+  Frame it gets hands from asks (its log: `%LOCALAPPDATA%\FrameHands\pc\framehands\update.log`).
+- **Network that drops broadcasts:** set the PC's address on the headset (`pc_host = 192.168.x.y` in
+  `handtracking.conf`) or the headset's on the PC (`frame_host = ...` in `%LOCALAPPDATA%\FrameHands\driver.txt`).
+- **Is it working?** SteamVR's `vrserver.txt` on the PC shows `[framehands] first hand packet received`; the
+  tracker's log on the headset shows `PC output: sending hands to ...`.
+- **Remove:** `Uninstall.bat --pc-only` (or `Uninstall.bat` for both) takes out the driver, its folder and the
+  firewall rule.
+- **Build it yourself:** `packaging\package_pc.ps1` (Visual Studio with C++) makes `dist\framehands-win64.zip`;
+  `packaging\pc_driver.ps1` installs this folder's build when no release has one yet.
 
 ## Screenshots
 
@@ -110,7 +149,10 @@ Hand tracking is four pieces, all from UmeFrame:
 2. **The tracker** (`framehands-tracker`, a systemd user service) finds the hands with MediaPipe, tracks them with
    UmeTrack (8-bit, its image backbone in ncnn) and sends the poses to the driver over UDP on 127.0.0.1.
 3. **The SteamVR driver** (`driver_framehands`, registered in `openvrpaths.vrpath`) turns them into SteamVR hands:
-   the skeleton, pinch input, the laser, and handing over to the controllers when you pick them up.
+   the skeleton, pinch input, the laser, and handing over to the controllers when you pick them up. While the Frame
+   streams to a PC, the same driver built for Windows does that on the PC, with the hands the tracker sends it over
+   UDP 27870 (it finds the PC by its announcements on UDP 27871); head poses go back to the tracker so it places
+   the hands in the room.
 
 4. **The hand view** (`framehands-handview`, started by the driver) draws the hand you see in the dashboard and while
    no game draws its own: an OpenVR overlay at each hand, drawn with Vulkan. **Hands** picks the look

@@ -24,6 +24,7 @@
 #include "daemon/head_feed.h"
 #include "daemon/media_topology.h"
 #include "gestures/angular_velocity.h"
+#include "common/pc_link.h"
 #include "output/controller_handover.h"
 #include "output/hand_processor.h"
 #include "output/packet.h"
@@ -1673,7 +1674,38 @@ static void test_camtap_stride() {
     CHECK(camtap::luma_stride(b) == 1056);
 }
 
+// The PC driver follows the headset's version (common/pc_link.h): only plain version numbers get through.
+static void test_pc_link() {
+    using namespace fht::pclink;
+    CHECK(valid_version("0.3.0") && valid_version("10.20.300"));
+    CHECK(!valid_version("0.3") && !valid_version("0.3.0.1") && !valid_version("v0.3.0") && !valid_version(""));
+    CHECK(!valid_version("0.3.0;rm") && !valid_version("1..2") && !valid_version("12345.0.0") && !valid_version(".1.2"));
+    Info i{"0.2.1", "0.3.0", "failed release v0.3.0 has no PC driver"};
+    std::string t = format_info(i);
+    Info o;
+    CHECK(parse_info(t.data(), static_cast<int>(t.size()), o));
+    CHECK(o.running == "0.2.1" && o.installed == "0.3.0" && o.update == i.update);
+    const std::string bad = "FHTV1 running=x installed=0.3.0 update=idle";
+    CHECK(!parse_info(bad.data(), static_cast<int>(bad.size()), o));
+    std::string v, u = format_update("0.3.0");
+    CHECK(parse_update(u.data(), static_cast<int>(u.size()), v) && v == "0.3.0");
+    const std::string evil = "FHTU1 0.3.0 & calc";
+    CHECK(!parse_update(evil.data(), static_cast<int>(evil.size()), v));
+    UpdateState st = parse_state("failed 0.3.0 no PC driver to download");
+    CHECK(st.word == "failed" && st.version == "0.3.0" && st.rest == "no PC driver to download");
+    st = parse_state("idle");
+    CHECK(st.word == "idle" && st.version.empty() && st.rest.empty());
+    // The headset's hand look: known keys with plain values only.
+    std::string lk = format_look({{"hand_model", "glove"}, {"hand_color", "FFAA00"}, {"evil", "x"}, {"hand_ghost_edge", "a b"}});
+    Look got;
+    CHECK(parse_look(lk.data(), static_cast<int>(lk.size()), got));
+    CHECK(got.size() == 2 && got[0].second == "glove" && got[1].first == "hand_color");
+    const std::string sneaky = "FHTL1 hand_model=../../x\nhand_color=00FF00\n";
+    CHECK(parse_look(sneaky.data(), static_cast<int>(sneaky.size()), got) && got.size() == 1);
+}
+
 int main() {
+    test_pc_link();
     test_local_ipv4();
     test_pick_pc();
     test_two_hand_pinch();

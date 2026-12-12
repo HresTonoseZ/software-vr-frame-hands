@@ -74,3 +74,28 @@ jobs:
             curl -fsSL https://raw.githubusercontent.com/HresTonoseZ/software-vr-frame-hands/main/packaging/get.sh | bash
             ```
             **From a PC:** run `Install.bat` from the source code. Already installed: About → Check for updates.
+            `Install.bat` also installs the PC driver (`framehands-win64.zip`), so games on the PC get your hands
+            while the Frame streams to it.
+
+  win64:
+    # The PC part: the SteamVR driver a PC uses to get the hands from the Frame's tracker.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and package the PC driver
+        shell: pwsh
+        run: ./packaging/package_pc.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: framehands-win64
+          path: |
+            dist/framehands-win64.zip
+            dist/framehands-win64.zip.sha256
+          if-no-files-found: error
+      - name: Add it to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/framehands-win64.zip
+            dist/framehands-win64.zip.sha256

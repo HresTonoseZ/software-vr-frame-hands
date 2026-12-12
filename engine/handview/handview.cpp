@@ -16,8 +16,9 @@
 //                [--when always|dashboard]
 //                [--width 0.30] [--border]
 //
-// Runs on the machine whose SteamVR draws what you see (the Frame), next to its fht driver, which sends the hands with
-// `debug_skeleton = 1` in driver.txt. Everything is drawn on the GPU (Vulkan), 4x MSAA, depth: the hand mesh fitted to
+// Runs on the machine whose SteamVR draws what you see, next to its fht driver, which starts it and sends it the hands:
+// the Frame, or a PC the Frame streams to (framehands-handview.exe in the PC driver's bin\win64, settings in
+// %LOCALAPPDATA%\FrameHands\driver.txt). Everything is drawn on the GPU (Vulkan), 4x MSAA, depth: the hand mesh fitted to
 // the joints on the CPU (tools/hand_skin.h), or instanced capsules (a sphere split at its equator, stretched between
 // two ends). To save power each overlay is only as big as its hand (--width is the most), and a hand is only drawn
 // again when it or your head has moved.
@@ -26,7 +27,15 @@
 
 #include <openvr.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#undef near
+#undef far
+#undef min
+#undef max
+#else
 #include <dlfcn.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -108,10 +117,18 @@ std::vector<std::string> split(const std::string& s) {
 }
 
 bool vk_init(Vk& v, std::string& err) {
+#ifdef _WIN32
+    v.lib = reinterpret_cast<void*>(LoadLibraryA("vulkan-1.dll"));
+    if (!v.lib) { err = "no vulkan-1.dll (the graphics driver brings it)"; return false; }
+    v.GetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
+        reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(v.lib), "vkGetInstanceProcAddr")));
+#else
     v.lib = dlopen("libvulkan.so.1", RTLD_NOW);
     if (!v.lib) v.lib = dlopen("libvulkan.so", RTLD_NOW);
     if (!v.lib) { err = "no libvulkan.so.1"; return false; }
     v.GetInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(v.lib, "vkGetInstanceProcAddr"));
+#endif
+    if (!v.GetInstanceProcAddr) { err = "no vkGetInstanceProcAddr"; return false; }
     v.CreateInstance = reinterpret_cast<PFN_vkCreateInstance>(v.GetInstanceProcAddr(nullptr, "vkCreateInstance"));
 
     char buf[4096] = {};
@@ -1106,7 +1123,18 @@ struct Overrides {  // what the command line gave
     float color[3] = {}, edge[3] = {};
 };
 
-Settings resolve(Config& cfg, const Overrides& o) {
+// A PC's hand view looks like the headset's: the headset's hand settings arrive in headset_look.txt next to driver.txt
+// (written by the PC's driver, see common/pc_link.h); what the PC's own driver.txt sets wins.
+Config merged_look(const Config& cfg, const Config& headset) {
+    Config m = cfg;
+    for (const char* k : {"hand_model", "hand_color", "hand_edge_color", "hand_model_when", "hand_model_fit",
+                          "hand_model_palm_mm", "hand_model_finger_width", "hand_ghost_body", "hand_ghost_edge"})
+        if (!cfg.has(k) && headset.has(k)) m.set(k, headset.get_string(k, ""));
+    return m;
+}
+
+Settings resolve(Config& cfg_own, const Config& headset, const Overrides& o) {
+    Config cfg = merged_look(cfg_own, headset);
     Settings st;
     std::string model = o.look.empty() ? cfg.get_string("hand_model", "ghost") : o.look;
     st.hand = model != "off";
@@ -1138,7 +1166,13 @@ Settings resolve(Config& cfg, const Overrides& o) {
     return st;
 }
 
-std::filesystem::path driver_settings_path() { return std::filesystem::path(home_path(kDriverConfig)); }
+// The driver's settings (and hands/ next to them for .glb models): the Frame's, or a PC's.
+std::filesystem::path driver_settings_path() {
+#ifdef _WIN32
+    if (const char* la = std::getenv("LOCALAPPDATA")) return std::filesystem::path(la) / "FrameHands" / "driver.txt";
+#endif
+    return std::filesystem::path(home_path(kDriverConfig));
+}
 
 }  // namespace
 
@@ -1169,9 +1203,10 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "framehands-handview: --look is ghost, solid, capsules or glove\n");
         return 2;
     }
-    Config cfg;
+    Config cfg, headset_look;
     cfg.load(driver_settings_path());  // missing file = defaults
-    Settings st = resolve(cfg, ov_cli);
+    headset_look.load(driver_settings_path().parent_path() / "headset_look.txt");  // a PC's only
+    Settings st = resolve(cfg, headset_look, ov_cli);
 
     // Started by the driver, SteamVR may still be starting: keep trying for a minute.
     vr::EVRInitError ie = vr::VRInitError_None;
@@ -1233,7 +1268,7 @@ int main(int argc, char** argv) {
             lm = hand_models::from_builtin(hand_models::kModels[bi]);
         } else {
             std::string path = name;
-            if (name.find('/') == std::string::npos)
+            if (name.find_first_of("/\\") == std::string::npos)
                 path = (driver_settings_path().parent_path() / "hands" / (name + ".glb")).string();
             if (!hand_models::load_glb(path, lm, e)) {
                 std::fprintf(stderr, "framehands-handview: hand model %s: %s (drawing the ghost hand instead)\n", name.c_str(), e.c_str());
@@ -1272,7 +1307,7 @@ int main(int argc, char** argv) {
     describe(st);
     UdpSocket state_tx;
     const bool state_tx_ok = state_tx.connect("127.0.0.1", debugview::kStatePort, err);
-    bool sent_dash = false, sent_game = false;
+    bool sent_dash = false, sent_game = false, sent_drawing = false;
     Clock::time_point state_sent{};
     auto last_cfg_check = Clock::now();
 
@@ -1337,8 +1372,9 @@ int main(int argc, char** argv) {
         // to show (the driver starts it again when there is).
         if (Clock::now() - last_cfg_check > std::chrono::seconds(1)) {
             last_cfg_check = Clock::now();
-            if (cfg.reload_if_changed()) {
-                st = resolve(cfg, ov_cli);
+            const bool own = cfg.reload_if_changed(), head = headset_look.reload_if_changed();
+            if (own || head) {
+                st = resolve(cfg, headset_look, ov_cli);
                 have_drawn[0] = have_drawn[1] = false;
                 describe(st);
                 if (from_driver && !st.hand && !st.skeleton) {
@@ -1359,18 +1395,21 @@ int main(int argc, char** argv) {
         // What SteamVR shows, for the driver too (it can't ask): its device_pose = auto turns the laser with it.
         const bool dash_open = vr::VROverlay()->IsDashboardVisible();
         const bool game = vr::VRApplications()->GetCurrentSceneProcessId() != 0;
-        if (dash_open != sent_dash || game != sent_game || Clock::now() - state_sent > std::chrono::milliseconds(250)) {
-            debugview::StatePacket sp;
-            sp.dashboard = dash_open;
-            sp.game = game;
-            if (state_tx_ok) state_tx.send(&sp, sizeof(sp));
-            sent_dash = dash_open, sent_game = game, state_sent = Clock::now();
-        }
         // When: auto = while no game draws its own hands (the dashboard is open, or no game is running).
         bool allowed = true;
         if (st.when == "dashboard") allowed = dash_open;
         else if (st.when != "always") allowed = dash_open || !game;
         allowed = allowed && (want_hand || want_skel);
+        // The driver passes "drawing" on to a PC the Frame streams to, which then hides its own hands.
+        if (dash_open != sent_dash || game != sent_game || allowed != sent_drawing ||
+            Clock::now() - state_sent > std::chrono::milliseconds(250)) {
+            debugview::StatePacket sp;
+            sp.dashboard = dash_open;
+            sp.game = game;
+            sp.drawing = allowed;
+            if (state_tx_ok) state_tx.send(&sp, sizeof(sp));
+            sent_dash = dash_open, sent_game = game, sent_drawing = allowed, state_sent = Clock::now();
+        }
 
         for (int s = 0; s < 2; ++s) {
             bool live = allowed && hmd.bPoseIsValid && last[s].valid &&

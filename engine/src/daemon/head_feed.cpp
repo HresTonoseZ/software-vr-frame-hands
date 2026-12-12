@@ -76,6 +76,12 @@ bool HeadFeed::controller_pos(int side, Vec3& out) const {
     return true;
 }
 
+bool HeadFeed::frame_draws_hands() const {
+    int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch()).count();
+    return now - held_at_.load() < 1'000'000'000 && frame_draws_.load();
+}
+
 uint8_t HeadFeed::controller_held() const {
     int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                       std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -133,6 +139,16 @@ uint32_t HeadFeed::pc_address(int64_t max_age_ns) const {
                       std::chrono::steady_clock::now().time_since_epoch()).count();
     int64_t at = pc_at_.load();
     return at != 0 && now - at < max_age_ns ? pc_addr_.load() : 0;
+}
+
+bool HeadFeed::pc_info(pclink::Info& out, int64_t max_age_ns) const {
+    int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t at = pc_info_at_.load();
+    if (at == 0 || now - at >= max_age_ns) return false;
+    std::lock_guard<std::mutex> l(m_);
+    out = pc_info_;
+    return true;
 }
 
 std::vector<uint32_t> peers_from_proc_net(const std::string& text) {
@@ -211,6 +227,16 @@ void HeadFeed::loop() {
             pc_addr_ = from;
             pc_at_ = t;
         };
+        if (remote && pclink::starts_with(buf, n, pclink::kInfoTag)) {  // the PC driver's versions
+            pclink::Info info;
+            if (from == pc_addr_.load() && pclink::parse_info(buf, n, info)) {
+                std::lock_guard<std::mutex> l(m_);
+                pc_info_ = info;
+                pc_info_at_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                  std::chrono::steady_clock::now().time_since_epoch()).count();
+            }
+            continue;
+        }
         if (n == static_cast<int>(sizeof(wire::Hello))) {
             wire::Hello hi{};
             std::memcpy(&hi, buf, sizeof(hi));
@@ -235,6 +261,7 @@ void HeadFeed::loop() {
             local_last = now;
             held_ = h.controller_held;
             held_at_ = now;
+            frame_draws_ = (h.controller_pos_valid & wire::kHeadFrameDrawsHands) != 0;
             std::lock_guard<std::mutex> l(m_);
             ctl_valid_ = h.controller_pos_valid;
             for (int k = 0; k < 2; ++k) ctl_pos_[k] = {h.controller_pos[k][0], h.controller_pos[k][1], h.controller_pos[k][2]};

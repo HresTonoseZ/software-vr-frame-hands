@@ -6,6 +6,8 @@
 // Usage: framehands-tracker [--config <file>] [--backend <name>] [--seconds N]
 // Config: ~/.local/share/framehands/user/handtracking.conf (reloaded live; backend changes need a restart).
 #include <signal.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <cmath>
@@ -15,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -31,6 +34,7 @@
 #include "common/cpu_place.h"
 #include "common/cpu_watch.h"
 #include "common/paths.h"
+#include "common/pc_link.h"
 #include "common/udp.h"
 #include "daemon/camtap_source.h"
 #include "daemon/frame_sets.h"
@@ -94,32 +98,111 @@ struct Mailbox {
     std::string last_levels;  // per-camera mean brightness of the last tracked set (for the stats line)
 };
 
-// Hand packets go to the SteamVR driver on this headset only (UmeFrame's PC output is not part of FrameHands).
+// Hand packets go to the SteamVR driver on this headset and, while the Frame streams to a PC running our driver, to
+// that PC's driver too (games on the PC get the hands from it: Steam Link refuses our hand devices).
+//   pc_host = auto (default): the PC whose driver announces itself (wire::Hello, see HeadFeed::pc_address).
+//   pc_host = off: never. pc_host = <address or name>: always that PC (networks that drop broadcasts).
 struct Outputs {
     std::mutex m;
     UdpSocket local;
     bool local_on = false;
+    UdpSocket pc;          // unconnected: the address can change (auto)
+    UdpSocket pc_fixed;    // pc_host = <address>
+    bool pc_auto = true, pc_fixed_on = false;
+    uint16_t port = wire::kDefaultPort;
+    uint32_t pc_logged = 0;
 
     void configure(const Config& cfg) {
         std::lock_guard<std::mutex> l(m);
         std::string err;
-        int port = cfg.get_int("driver_port", wire::kDefaultPort);
+        port = static_cast<uint16_t>(cfg.get_int("driver_port", wire::kDefaultPort));
         bool want_local = cfg.get_bool("local_driver", true);
         if (want_local && !local_on) {
-            local_on = local.connect("127.0.0.1", static_cast<uint16_t>(port), err);
+            local_on = local.connect("127.0.0.1", port, err);
             if (!local_on) log("driver output: %s", err.c_str());
         } else if (!want_local && local_on) {
             local.close();
             local_on = false;
         }
+        std::string host = cfg.get_string("pc_host", "auto");
+        pc_auto = host == "auto" || host.empty();
+        pc_fixed.close();
+        pc_fixed_on = false;
+        if (!pc_auto && host != "off") {
+            pc_fixed_on = pc_fixed.connect(host, port, err);
+            log(pc_fixed_on ? "PC output: always to %s" : "PC output: %s", pc_fixed_on ? host.c_str() : err.c_str());
+        } else {
+            log(pc_auto ? "PC output: to the PC whose FrameHands driver announces itself" : "PC output: off");
+        }
     }
-    void send(const wire::Packet& p) {
+    // A text message to the PC's driver (pc_link.h): to pc_ipv4, or the fixed pc_host.
+    void send_text_to_pc(const std::string& text, uint32_t pc_ipv4) {
+        std::lock_guard<std::mutex> l(m);
+        if (pc_fixed_on) pc_fixed.send(text.data(), text.size());
+        else if (pc_ipv4) pc.send_to(text.data(), text.size(), pc_ipv4, port);
+    }
+    // pc_ipv4: the announcing PC (host byte order), 0 if none (used with pc_host = auto).
+    void send(const wire::Packet& p, uint32_t pc_ipv4) {
         uint8_t buf[kWireBytes];
         int n = encode_packet(p, buf);
         std::lock_guard<std::mutex> l(m);
         if (local_on) local.send(buf, n);
+        if (pc_fixed_on) {
+            pc_fixed.send(buf, n);
+        } else if (pc_auto && pc_ipv4) {
+            pc.send_to(buf, n, pc_ipv4, port);
+            if (pc_ipv4 != pc_logged) {
+                pc_logged = pc_ipv4;
+                log("PC output: sending hands to %u.%u.%u.%u:%u", pc_ipv4 >> 24, (pc_ipv4 >> 16) & 255,
+                    (pc_ipv4 >> 8) & 255, pc_ipv4 & 255, static_cast<unsigned>(port));
+            }
+        }
     }
 };
+
+#ifndef FRAMEHANDS_VERSION
+#define FRAMEHANDS_VERSION "0.0.0"
+#endif
+
+// What the PC's driver last said, for the window (About): /run/user/<uid>/framehands-tracker.pc, "key=value" lines;
+// removed while no PC is heard from.
+std::string pc_state_path() {
+    char p[96];
+    std::snprintf(p, sizeof(p), "/run/user/%u/framehands-tracker.pc", (unsigned)getuid());
+    return p;
+}
+// The version pc_update.sh wants on the PC (it runs before the headset installs a new one), "" if none: written in
+// the last 10 minutes and not this tracker's own (then it's done: removed). written: when (a new press of the
+// update button asks again at once, even after a failure).
+std::string pc_target(const std::string& mine, time_t& written) {
+    char p[96];
+    std::snprintf(p, sizeof(p), "/run/user/%u/framehands-pc.target", (unsigned)getuid());
+    struct stat st{};
+    if (stat(p, &st) != 0) return "";
+    written = st.st_mtime;
+    std::string v;
+    if (FILE* f = std::fopen(p, "r")) {
+        char line[32] = {};
+        if (std::fgets(line, sizeof(line), f)) v = line;
+        std::fclose(f);
+    }
+    while (!v.empty() && (v.back() == '\n' || v.back() == ' ')) v.pop_back();
+    if (v == mine || !pclink::valid_version(v) || std::time(nullptr) - st.st_mtime > 600) {
+        std::remove(p);
+        return "";
+    }
+    return v;
+}
+void write_pc_state(uint32_t a, const pclink::Info& i, const std::string& asked, bool streaming) {
+    std::string path = pc_state_path(), tmp = path + ".tmp";
+    FILE* f = std::fopen(tmp.c_str(), "w");
+    if (!f) return;
+    std::fprintf(f, "address=%u.%u.%u.%u\nrunning=%s\ninstalled=%s\nupdate=%s\nasked=%s\nstreaming=%d\n", a >> 24,
+                 (a >> 16) & 255, (a >> 8) & 255, a & 255, i.running.c_str(), i.installed.c_str(), i.update.c_str(),
+                 asked.c_str(), streaming ? 1 : 0);
+    std::fclose(f);
+    std::rename(tmp.c_str(), path.c_str());
+}
 
 }  // namespace
 
@@ -590,10 +673,11 @@ int main(int argc, char** argv) {
                     pc_ctl_seen = pc_ctl;
                 }
                 if (streaming) p.flags |= wire::kPcStreaming;
+                if (head_feed.frame_draws_hands()) p.flags |= wire::kFrameDrawsHands;
                 for (int k = 0; k < 2; ++k)
                     if (pc_ctl & (1 << k)) p.hands[k].flags |= wire::kPcHasController;
             }
-            out.send(p);
+            out.send(p, head_feed.pc_address(5'000'000'000));
             ++processed;
             {
                 auto sent = Clock::now();
@@ -705,6 +789,10 @@ int main(int argc, char** argv) {
     int timing_bad = 0, head_resumes_seen = 0;  // rig index -> last frame
     uint64_t token = 0, frames = 0, scene = 0, dark = 0;
     auto start = Clock::now(), last_stats = start, last_reload = start;
+    Clock::time_point pc_asked_at{};  // last "install this version" sent to the PC's driver
+    std::string pc_asked;
+    bool pc_state_written = false;
+    time_t pc_target_written = 0;
     Clock::time_point ready_at{};  // when the backend started (the settings check waits for it to read its own)
     // Settings read only when the backend starts: changing them live does nothing until the tracker restarts.
     const char* restart_keys[] = {"backend", "umetrack_model", "umetrack_threads", "umetrack_hand_scale",
@@ -864,6 +952,47 @@ int main(int argc, char** argv) {
         auto now = Clock::now();
         if (now - last_reload > std::chrono::seconds(1)) {
             last_reload = now;
+            // One update button for both: the PC's driver follows the headset's version (common/pc_link.h).
+            {
+                pclink::Info pi;
+                uint32_t pc_addr = head_feed.pc_address(5'000'000'000);
+                if (pc_addr && head_feed.pc_info(pi)) {
+                    const std::string mine = FRAMEHANDS_VERSION;
+                    time_t written = 0;
+                    std::string want = pc_target(mine, written);  // the headset is about to install this one
+                    if (want.empty()) want = mine;
+                    bool new_press = written != 0 && written != pc_target_written;
+                    pc_target_written = written;
+                    pclink::UpdateState us = pclink::parse_state(pi.update);
+                    bool updating = us.word == "downloading" || us.word == "installing";
+                    bool failed = us.word == "failed" && us.version == want;
+                    auto wait = failed ? std::chrono::minutes(10) : std::chrono::seconds(30);
+                    if (pi.installed != want && pclink::valid_version(want) && want != "0.0.0" && !updating &&
+                        (new_press || want != pc_asked || pc_asked_at == Clock::time_point{} ||
+                         now - pc_asked_at > wait)) {
+                        out.send_text_to_pc(pclink::format_update(want), pc_addr);
+                        pc_asked_at = now;
+                        pc_asked = want;
+                        log("the PC's driver is %s, this headset %s: asked the PC to install %s", pi.installed.c_str(),
+                            mine.c_str(), want.c_str());
+                    }
+                    if (pi.installed == want) pc_asked.clear();
+                    // The headset's hand look, so the PC's hand view draws the same hand (common/pc_link.h).
+                    {
+                        Config dc;
+                        dc.load(home_path(kDriverConfig));
+                        pclink::Look look;
+                        for (const char* k : pclink::kLookKeys)
+                            if (dc.has(k)) look.emplace_back(k, dc.get_string(k, ""));
+                        out.send_text_to_pc(pclink::format_look(look), pc_addr);
+                    }
+                    write_pc_state(pc_addr, pi, pc_asked, head_feed.pc_streaming());
+                    pc_state_written = true;
+                } else if (pc_state_written) {
+                    std::remove(pc_state_path().c_str());
+                    pc_state_written = false;
+                }
+            }
             if (cfg.reload_if_changed()) {
                 log("config reloaded");
                 for (int i = 0; i < kRestartKeys; ++i)
@@ -1027,6 +1156,7 @@ int main(int argc, char** argv) {
     box.cv.notify_all();
     worker.join();
     clear_active_model();
+    std::remove(pc_state_path().c_str());
     log("stopped");
     return 0;
 }

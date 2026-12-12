@@ -1,4 +1,6 @@
 build/
+build-pc/
+build-win/
 dist/
 .vscode/
 *.swp

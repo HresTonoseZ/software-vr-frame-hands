@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(framehands VERSION 0.2.1 LANGUAGES C CXX)
+project(framehands VERSION 0.2.2 LANGUAGES C CXX)
 
 # FrameHands: the window and API (src/, panel/), and the hand tracking engine
 # taken from UmeFrame (engine/): camtap, the tracker and the SteamVR driver.
@@ -54,6 +54,75 @@ fetch_checked(https://raw.githubusercontent.com/ValveSoftware/openvr/v2.5.1/head
   "${DEPS}/openvr/headers/openvr.h" 94e5545370159c85f87cd6e15dd3739f7c919fc7a6e869f5e4ed463533a07ed0)
 fetch_checked(https://raw.githubusercontent.com/ValveSoftware/openvr/v2.15.6/headers/openvr_driver.h
   "${DEPS}/openvr_driver/openvr_driver.h" 1036efe998d63e82d1d3db2b32a2f58df4a8eeaf5280f50aaf28220ff60a40ab)
+# Vulkan's headers for framehands-handview (Vulkan itself is loaded at run time).
+foreach(h vulkan_core.h:b2e7e3be29a4ccb12ff169c8ebb4850ee9295cc1904f74d795cab5dd64ba1060
+          vk_platform.h:dfca6a95c7b511fdcf731d09c30fc145ef1801bef53799f4bcfdbe00a936cd48)
+  string(REPLACE ":" ";" hp "${h}")
+  list(GET hp 0 hname)
+  list(GET hp 1 hsha)
+  fetch_checked(https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/v1.2.198/include/vulkan/${hname}
+    "${DEPS}/vulkan_headers/vulkan/${hname}" ${hsha})
+endforeach()
+
+# ------------------------------------------------------ Windows: PC part --
+# On Windows only the SteamVR driver and framehands-handview (the hand you see) are built, for a PC the Frame streams
+# to: the Frame's tracker sends it the hands (Steam Link refuses our hand devices). build/driver/framehands is the complete driver folder;
+# packaging/package_pc.ps1 zips it. Everything below this block is the headset's.
+if(WIN32)
+  set(E "${CMAKE_SOURCE_DIR}/engine")
+  set(DRIVER_OUT "${CMAKE_BINARY_DIR}/driver/framehands")
+  add_library(fht_core STATIC
+    ${E}/src/common/config.cpp
+    ${E}/src/common/frame_calibration.cpp
+    ${E}/src/common/json.cpp
+    ${E}/src/common/synthetic_hand.cpp
+    ${E}/src/common/udp.cpp
+    ${E}/src/gestures/gestures.cpp
+    ${E}/src/output/hand_processor.cpp
+    ${E}/src/output/packet.cpp
+    ${E}/src/output/steamvr_skeleton.cpp)
+  target_include_directories(fht_core PUBLIC ${E}/include ${E}/src)
+  target_compile_definitions(fht_core PUBLIC _USE_MATH_DEFINES NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  target_link_libraries(fht_core PUBLIC ws2_32)
+  if(MSVC)
+    target_compile_options(fht_core PUBLIC /utf-8 /EHsc)
+    # One DLL with no Visual C++ runtime to install.
+    set_property(TARGET fht_core PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  endif()
+  add_library(driver_framehands SHARED ${E}/driver/driver_framehands.cpp)
+  target_include_directories(driver_framehands PRIVATE "${DEPS}/openvr_driver")
+  target_link_libraries(driver_framehands PRIVATE fht_core)
+  set_target_properties(driver_framehands PROPERTIES
+    PREFIX ""
+    MSVC_RUNTIME_LIBRARY "MultiThreaded"
+    RUNTIME_OUTPUT_DIRECTORY "${DRIVER_OUT}/bin/win64"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${DRIVER_OUT}/bin/win64"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+  if(NOT MSVC)
+    target_link_options(driver_framehands PRIVATE -static)
+  endif()
+  target_compile_definitions(driver_framehands PRIVATE FRAMEHANDS_VERSION="${PROJECT_VERSION}")
+  # The driver folder: the shared files, the PC updater (update.ps1, run by the driver when the Frame asks for its
+  # version) and VERSION (what the folder holds; the driver tells the Frame).
+  file(WRITE "${CMAKE_BINARY_DIR}/pc_VERSION" "${PROJECT_VERSION}\n")
+  add_custom_command(TARGET driver_framehands PRE_LINK
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${E}/driver/framehands" "${DRIVER_OUT}"
+    COMMAND ${CMAKE_COMMAND} -E copy "${E}/driver/pc/update.ps1" "${DRIVER_OUT}/update.ps1"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_BINARY_DIR}/pc_VERSION" "${DRIVER_OUT}/VERSION")
+  # framehands-handview.exe next to the driver DLL: the driver starts it; it uses SteamVR's own openvr_api.dll.
+  add_executable(framehands-handview ${E}/handview/handview.cpp src/openvr_loader.cpp)
+  target_include_directories(framehands-handview PRIVATE ${E}/handview "${DEPS}/vulkan_headers"
+    "${DEPS}/openvr/headers" "${CMAKE_SOURCE_DIR}/third_party")
+  target_compile_definitions(framehands-handview PRIVATE OPENVR_BUILD_STATIC)
+  target_link_libraries(framehands-handview PRIVATE fht_core)
+  set_target_properties(framehands-handview PROPERTIES
+    MSVC_RUNTIME_LIBRARY "MultiThreaded"
+    WIN32_EXECUTABLE OFF
+    RUNTIME_OUTPUT_DIRECTORY "${DRIVER_OUT}/bin/win64"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${DRIVER_OUT}/bin/win64")
+  add_dependencies(framehands-handview driver_framehands)
+  return()
+endif()
 
 # ONNX Runtime 1.23.1 (MIT), prebuilt for aarch64 Linux: runs the hand networks.
 set(ORT_VERSION 1.23.1)
@@ -136,7 +205,7 @@ add_executable(framehands-tracker
   ${E}/src/daemon/media_topology.cpp
   ${E}/src/backends/backend_factory.cpp)
 target_link_libraries(framehands-tracker PRIVATE fht_models pthread)
-target_compile_definitions(framehands-tracker PRIVATE FHT_WITH_ORT)
+target_compile_definitions(framehands-tracker PRIVATE FHT_WITH_ORT FRAMEHANDS_VERSION="${PROJECT_VERSION}")
 target_compile_options(framehands-tracker PRIVATE -Wall -Wextra)
 set_target_properties(framehands-tracker PROPERTIES BUILD_RPATH "${ORT_DIR}/lib" INSTALL_RPATH "\$ORIGIN/lib")
 target_link_options(framehands-tracker PRIVATE -static-libstdc++ -static-libgcc)
@@ -154,6 +223,7 @@ set(DRIVER_OUT "${CMAKE_BINARY_DIR}/driver/framehands")
 add_library(driver_framehands SHARED ${E}/driver/driver_framehands.cpp)
 target_include_directories(driver_framehands PRIVATE "${DEPS}/openvr_driver")
 target_link_libraries(driver_framehands PRIVATE fht_core)
+target_compile_definitions(driver_framehands PRIVATE FRAMEHANDS_VERSION="${PROJECT_VERSION}")
 set_target_properties(driver_framehands PROPERTIES
   PREFIX ""
   CXX_VISIBILITY_PRESET hidden
@@ -165,14 +235,6 @@ add_custom_command(TARGET driver_framehands POST_BUILD
 # framehands-handview: draws the hand you see (an OpenVR overlay app, Vulkan
 # loaded at run time); the driver starts it. Models: Ultraleap's GenericHand
 # (Apache-2.0) and Valve's VR glove (BSD-3), built into the program.
-foreach(h vulkan_core.h:b2e7e3be29a4ccb12ff169c8ebb4850ee9295cc1904f74d795cab5dd64ba1060
-          vk_platform.h:dfca6a95c7b511fdcf731d09c30fc145ef1801bef53799f4bcfdbe00a936cd48)
-  string(REPLACE ":" ";" hp "${h}")
-  list(GET hp 0 hname)
-  list(GET hp 1 hsha)
-  fetch_checked(https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/v1.2.198/include/vulkan/${hname}
-    "${DEPS}/vulkan_headers/vulkan/${hname}" ${hsha})
-endforeach()
 add_executable(framehands-handview ${E}/handview/handview.cpp src/openvr_loader.cpp)
 target_include_directories(framehands-handview PRIVATE ${E}/handview "${DEPS}/vulkan_headers"
   "${DEPS}/openvr/headers" "${CMAKE_SOURCE_DIR}/third_party")
@@ -249,7 +311,7 @@ install(FILES tracking/umetrack/LICENSE DESTINATION licenses RENAME UmeTrack-LIC
 install(FILES tracking/mediapipe/LICENSE DESTINATION licenses RENAME MediaPipe-LICENSE)
 install(FILES "${NCNN_PREFIX}/LICENSE.txt" DESTINATION licenses RENAME ncnn-LICENSE)
 install(FILES "${ORT_DIR}/LICENSE" DESTINATION licenses RENAME onnxruntime-LICENSE)
-install(PROGRAMS packaging/install.sh packaging/uninstall.sh packaging/update.sh packaging/build_models.sh
+install(PROGRAMS packaging/install.sh packaging/uninstall.sh packaging/update.sh packaging/pc_update.sh packaging/build_models.sh
   DESTINATION .)
 # VERSION next to the program: the installer shows it, and the About page reads
 # the one in app.previous/ to offer a rollback.

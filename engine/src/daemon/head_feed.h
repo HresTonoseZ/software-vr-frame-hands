@@ -10,6 +10,7 @@
 #include <thread>
 #include <vector>
 
+#include "common/pc_link.h"
 #include "common/udp.h"
 #include "fht/math.h"
 
@@ -64,6 +65,8 @@ public:
     int resumes() const { return resumes_.load(); }
     // Hands holding a controller, as the Frame's own driver sees it (bit 0 left, bit 1 right); 0 if it went quiet.
     uint8_t controller_held() const;
+    // The Frame's hand view draws the hands now (its driver says so with each head pose): a PC's hides its own.
+    bool frame_draws_hands() const;
     // Streaming to a PC (or about to): valid head poses from the PC we use within the last 2 s, or its announcement
     // within the last 5 s (a PC running SteamVR with our driver).
     bool pc_streaming() const;
@@ -79,6 +82,8 @@ public:
     // (Steam Link streams from it), that one. No settings needed.
     static bool switch_pc(uint32_t current, bool current_fresh, uint32_t candidate, bool current_connected,
                           bool candidate_connected);
+    // The PC driver's versions and update state (common/pc_link.h), if it said so within max_age_ns.
+    bool pc_info(pclink::Info& out, int64_t max_age_ns = 5'000'000'000) const;
     // "same clock" or "PC clock, offset ..." for the log.
     std::string clock_note() const;
 
@@ -90,6 +95,7 @@ private:
     std::atomic<uint64_t> count_{0};
     std::atomic<int> resumes_{0};
     std::atomic<uint8_t> held_{0};
+    std::atomic<bool> frame_draws_{false};
     std::atomic<int64_t> held_at_{0};
     std::atomic<uint8_t> pc_ctl_{0};
     std::atomic<int64_t> pc_pose_at_{0};
@@ -103,6 +109,8 @@ private:
     HeadHistory hist_;
     ClockMap clock_;
     bool from_local_ = true;
+    pclink::Info pc_info_;           // guarded by m_
+    std::atomic<int64_t> pc_info_at_{0};
     std::atomic<uint32_t> pc_addr_{0};
     std::atomic<int64_t> pc_at_{0};
 };

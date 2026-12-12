@@ -54,6 +54,10 @@ struct Status {
   bool restart_needed = false;    // SteamVR must restart for camtap / the driver to follow cfg.enabled
   std::string hand_model;         // the hand you see (hand_model in driver.txt)
   bool handview_running = false;  // framehands-handview draws it now
+  // The PC the Frame streams to, with FrameHands' PC driver, as the tracker last heard it (empty address: none).
+  struct Pc {
+    std::string address, running, installed, update, asked;  // asked: the version the PC was asked to install
+  } pc;
 };
 
 // The hands framehands-handview can draw (hand_model in driver.txt), in the order the window shows them.
