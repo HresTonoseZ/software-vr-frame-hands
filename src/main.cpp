@@ -7,6 +7,9 @@
 //   framehands release                  stop tracking (the window closed)
 //   framehands autostart on|off         open the window (and so tracking) when SteamVR starts
 //   framehands hands <look>             the hand you see: off | capsules | ghost | solid | glove
+//   framehands gesture [status]         the sleep gesture: on/off, asleep now, triangle or recorded
+//   framehands gesture record one|two   record a new one from the cameras (the window shows the progress)
+//   framehands gesture cancel|save|reset|on|off
 //   framehands restart                  restart the tracker (after a settings or model change)
 //   framehands restart-steamvr          restart SteamVR (loads or unloads camtap and the driver)
 //   framehands models build             build UmeTrack's models on the headset (a few minutes, ~1 GB download)
@@ -65,6 +68,10 @@ int usage() {
       "  framehands autostart on|off          open the window (and so tracking) when SteamVR starts\n"
       "  framehands hands <look>              the hand you see: off, capsules (bones), ghost, solid,\n"
       "                                       glove (applies at once)\n"
+      "  framehands gesture [status]          the sleep gesture (hold it: tracking sleeps; again: wakes)\n"
+      "  framehands gesture record one|two    record your own from the cameras, then: gesture save\n"
+      "  framehands gesture cancel|reset|on|off\n"
+      "                                       stop recording, back to the triangle, sleep gesture on/off\n"
       "  framehands restart                   restart the tracker\n"
       "  framehands restart-steamvr           restart SteamVR now\n"
       "  framehands models build              build UmeTrack's models here (a few minutes, ~1 GB download)\n"
@@ -228,6 +235,37 @@ int main(int argc, char** argv) {
     std::string err;
     if (!fh::set_driver_setting("hand_model", args[1], &err)) return fail(err, pretty);
     return print_status(pretty);
+  }
+  if (cmd == "gesture") {
+    const std::string sub = args.size() >= 2 ? args[1] : "status";
+    std::string err;
+    const auto info = [&] {
+      print_json({{"ok", true}, {"sleep", fh::sleep_gesture_json(fh::sleep_gesture_info())}}, pretty);
+      return 0;
+    };
+    if (sub == "status" && args.size() <= 2) return info();
+    if (sub == "record" && args.size() == 3 && (args[2] == "one" || args[2] == "two" || args[2] == "1" || args[2] == "2")) {
+      if (!fh::request_gesture_recording(args[2] == "two" || args[2] == "2" ? 2 : 1, &err)) return fail(err, pretty);
+      print_json({{"ok", true}, {"recording", true}, {"progress", fht::gesture_progress_file()}}, pretty);
+      return 0;
+    }
+    if (sub == "cancel" && args.size() == 2) {
+      fh::cancel_gesture_recording();
+      return info();
+    }
+    if (sub == "save" && args.size() == 2) {
+      if (!fh::save_recorded_gesture(&err)) return fail(err, pretty);
+      return info();
+    }
+    if (sub == "reset" && args.size() == 2) {
+      fh::reset_gesture();
+      return info();
+    }
+    if ((sub == "on" || sub == "off") && args.size() == 2) {
+      if (!fh::set_tracker_setting("sleep_gesture", sub == "on" ? "1" : "0", &err)) return fail(err, pretty);
+      return info();
+    }
+    return fail("usage: framehands gesture [status|record one|two|cancel|save|reset|on|off]", pretty, 2);
   }
   if (cmd == "restart") {
     if (!c.enabled) return fail("hand tracking is off", pretty);

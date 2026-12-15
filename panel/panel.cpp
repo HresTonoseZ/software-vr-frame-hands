@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include <fstream>
+#include <sstream>
 
 #include <unistd.h>
 
@@ -35,7 +36,7 @@ const ImU32 kLine = IM_COL32(255, 255, 255, 12);
 const ImU32 kGreen = IM_COL32(89, 191, 64, 255);
 const ImU32 kWarn = IM_COL32(229, 161, 75, 255);
 
-const char* const kPages[] = {"Home", "Hands", "Developers", "About"};
+const char* const kPages[] = {"Home", "Hands", "Gestures", "Developers", "About"};
 
 struct HandLook {
   const char* name;  // hand_model in driver.txt
@@ -69,6 +70,165 @@ ImU32 fade(ImU32 c, float a) {
 
 std::string short_sha(const std::string& s) { return s.size() > 7 ? s.substr(0, 7) : s; }
 
+// ---------------------------------------------------------- hand drawing --
+// A hand seen from behind, fingers up, drawn from a gesture's finger straightness: a curled finger folds towards
+// you, so it shows shorter and ends over the palm. Fingertips come back for the touches.
+
+struct Tips {
+  ImVec2 p[5];  // thumb, index, middle, ring, little
+};
+
+const ImU32 kSkin = IM_COL32(196, 203, 214, 255);
+const ImU32 kSkinDark = IM_COL32(120, 128, 142, 255);
+const ImU32 kPalm = IM_COL32(64, 70, 82, 255);
+
+ImU32 mix(ImU32 a, ImU32 b, float t) {
+  auto ch = [&](int sh) {
+    const float x = float((a >> sh) & 0xFF), y = float((b >> sh) & 0xFF);
+    return unsigned(x + (y - x) * t) << sh;
+  };
+  return ch(IM_COL32_R_SHIFT) | ch(IM_COL32_G_SHIFT) | ch(IM_COL32_B_SHIFT) | ch(IM_COL32_A_SHIFT);
+}
+
+// side: +1 the thumb on the right, -1 on the left. tilt: radians, about the palm's centre. u: one unit in pixels.
+Tips draw_hand(ImDrawList* dl, ImVec2 c, float u, float side, float tilt, const fht::HandShape& h, float alpha) {
+  const float cs = std::cos(tilt), sn = std::sin(tilt);
+  auto at = [&](float x, float y) {  // hand units (x right, y down) -> screen
+    return ImVec2(c.x + (x * cs - y * sn) * u, c.y + (x * sn + y * cs) * u);
+  };
+  auto col = [&](ImU32 k) { return fade(k, alpha); };
+  Tips t;
+  // Palm: a rounded block, the wrist below it.
+  const ImVec2 pa[] = {at(-2.3f, -0.4f), at(2.3f, -0.4f), at(2.1f, 2.6f), at(1.2f, 3.6f), at(-1.2f, 3.6f), at(-2.1f, 2.6f)};
+  dl->AddConvexPolyFilled(pa, 6, col(kPalm));
+  dl->AddPolyline(pa, 6, col(kSkinDark), ImDrawFlags_Closed, 2.0f);
+  // Fingers: index next to the thumb.
+  struct F { float x, len[3], w; };
+  const F fingers[4] = {{1.6f, {1.9f, 1.2f, 0.9f}, 0.82f},
+                        {0.55f, {2.1f, 1.3f, 0.95f}, 0.86f},
+                        {-0.55f, {2.0f, 1.2f, 0.9f}, 0.82f},
+                        {-1.6f, {1.5f, 0.95f, 0.75f}, 0.7f}};
+  const float bend[3] = {1.31f, 1.66f, 1.13f};  // 75, 95, 65 degrees at a full curl
+  for (int f = 0; f < 4; ++f) {
+    const F& fi = fingers[f];
+    const float curl = std::clamp((0.98f - h.straight[f + 1]) / 0.55f, 0.0f, 1.0f);
+    float x = side * fi.x, y = -0.4f, phi = 0;
+    ImVec2 prev = at(x, y);
+    for (int k = 0; k < 3; ++k) {
+      phi += curl * bend[k];
+      y -= fi.len[k] * std::cos(phi);
+      const ImVec2 p = at(x, y);
+      const ImU32 k_col = mix(kSkin, kSkinDark, std::clamp(phi / 3.0f, 0.0f, 0.7f));
+      dl->AddLine(prev, p, col(k_col), fi.w * u);
+      dl->AddCircleFilled(p, fi.w * u * 0.5f, col(k_col), 20);
+      prev = p;
+    }
+    dl->AddCircleFilled(at(side * fi.x, -0.4f), fi.w * u * 0.5f, col(kSkin), 20);
+    t.p[f + 1] = prev;
+  }
+  // Thumb: from the side of the palm, up and out; curling turns it across the palm. Touching a fingertip, it ends
+  // there (a smooth curve to it).
+  int touch = -1;
+  for (int f = 0; f < 4; ++f)
+    if (h.thumb_touch[f] == 1) touch = f;
+  const ImVec2 base = at(side * 1.9f, 2.4f);
+  const float tcurl = std::clamp((0.98f - h.straight[0]) / 0.4f, 0.0f, 1.0f);
+  float dir = side * 0.62f, tx = side * 1.9f, ty = 2.4f;
+  const float tlen[3] = {1.4f, 1.1f, 0.9f}, tturn[3] = {0.5f, 0.8f, 0.7f};
+  ImVec2 pts[4] = {base};
+  for (int k = 0; k < 3; ++k) {
+    dir -= side * tcurl * tturn[k];
+    tx += tlen[k] * std::sin(dir);
+    ty -= tlen[k] * std::cos(dir);
+    pts[k + 1] = at(tx, ty);
+  }
+  if (touch >= 0) {
+    const ImVec2 tip = t.p[touch + 1];
+    const ImVec2 mid = at(side * 3.4f, 0.4f);
+    ImVec2 prev = base;
+    for (int i = 1; i <= 12; ++i) {
+      const float s = i / 12.0f, a = (1 - s) * (1 - s), b = 2 * (1 - s) * s, d = s * s;
+      const ImVec2 p(a * base.x + b * mid.x + d * tip.x, a * base.y + b * mid.y + d * tip.y);
+      dl->AddLine(prev, p, col(kSkin), 0.88f * u);
+      dl->AddCircleFilled(p, 0.44f * u, col(kSkin), 16);
+      prev = p;
+    }
+    t.p[0] = tip;
+  } else {
+    for (int k = 0; k < 3; ++k) {
+      dl->AddLine(pts[k], pts[k + 1], col(kSkin), 0.88f * u);
+      dl->AddCircleFilled(pts[k + 1], 0.44f * u, col(kSkin), 16);
+    }
+    dl->AddCircleFilled(base, 0.44f * u, col(kSkin), 16);
+    t.p[0] = pts[3];
+  }
+  return t;
+}
+
+// A glowing dot where two fingertips touch.
+void touch_mark(ImDrawList* dl, ImVec2 a, ImVec2 b, float u, float alpha, ImU32 accent) {
+  const ImVec2 m((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
+  if (std::fabs(a.x - b.x) + std::fabs(a.y - b.y) > u * 0.6f) dl->AddLine(a, b, fade(accent, 0.9f * alpha), 0.35f * u);
+  dl->AddCircleFilled(m, 1.1f * u, fade(accent, 0.22f * alpha), 24);
+  dl->AddCircleFilled(m, 0.55f * u, fade(accent, alpha), 24);
+}
+
+void draw_gesture(ImDrawList* dl, ImVec2 c, float u, const fht::GestureShape& g, float alpha, ImU32 accent) {
+  if (g.hands == 1) {
+    const Tips t = draw_hand(dl, c, u, -1.0f, 0.0f, g.hand[0], alpha);
+    for (int f = 0; f < 4; ++f)
+      if (g.hand[0].thumb_touch[f] == 1) touch_mark(dl, t.p[0], t.p[f + 1], u, alpha, accent);
+    return;
+  }
+  if (g.hands != 2) return;
+  bool cross = false;
+  for (int i = 0; i < 5; ++i)
+    for (int j = 0; j < 5; ++j) cross = cross || g.cross[i][j] == 1;
+  // Thumbs towards each other; touching hands lean in so their fingertips meet.
+  // (0.5 rad, 3.5 units: the straight index tips and the thumbs of the two hands meet in the middle.)
+  const float gap = cross ? 3.5f : 3.6f, tilt = cross ? 0.5f : 0.0f;
+  const Tips l = draw_hand(dl, ImVec2(c.x - gap * u, c.y), u, 1.0f, tilt, g.hand[0], alpha);
+  const Tips r = draw_hand(dl, ImVec2(c.x + gap * u, c.y), u, -1.0f, -tilt, g.hand[1], alpha);
+  for (int k = 0; k < 2; ++k)
+    for (int f = 0; f < 4; ++f)
+      if (g.hand[k].thumb_touch[f] == 1) {
+        const Tips& t = k ? r : l;
+        touch_mark(dl, t.p[0], t.p[f + 1], u, alpha, accent);
+      }
+  for (int i = 0; i < 5; ++i)
+    for (int j = 0; j < 5; ++j)
+      if (g.cross[i][j] == 1) touch_mark(dl, l.p[i], r.p[j], u, alpha, accent);
+}
+
+// "Two hands: thumbs and index fingers touching" etc., for under the picture.
+std::string describe_gesture(const fht::GestureShape& g) {
+  static const char* kNames[5] = {"thumb", "index", "middle", "ring", "little"};
+  auto fingers = [&](const fht::HandShape& h) {
+    std::string up, down;
+    for (int f = 1; f < 5; ++f) {
+      std::string& to = h.straight[f] > 0.8f ? up : down;
+      to += (to.empty() ? "" : ", ") + std::string(kNames[f]);
+    }
+    if (down.empty()) return std::string("fingers straight");
+    if (up.empty()) return std::string("fingers curled");
+    return up + " straight";
+  };
+  if (g.hands == 1) {
+    std::string s = "One hand (either): " + fingers(g.hand[0]);
+    for (int f = 0; f < 4; ++f)
+      if (g.hand[0].thumb_touch[f] == 1) s += ", thumb on the " + std::string(kNames[f + 1]);
+    return s;
+  }
+  std::string touches;
+  for (int i = 0; i < 5; ++i)
+    for (int j = 0; j < 5; ++j)
+      if (g.cross[i][j] == 1)
+        touches += (touches.empty() ? "" : ", ") +
+                   (i == j ? std::string(kNames[i]) + " to " + kNames[i] : std::string(kNames[i]) + " to " + kNames[j]);
+  return "Both hands" + (touches.empty() ? ": " + fingers(g.hand[0]) + " | " + fingers(g.hand[1])
+                                         : ", touching " + touches + "; " + fingers(g.hand[0]));
+}
+
 }  // namespace
 
 int Panel::page_count() { return int(sizeof(kPages) / sizeof(kPages[0])); }
@@ -80,6 +240,11 @@ Panel::Panel(ApiClient* api, const UiFonts& fonts, std::string exe_dir)
   enabled_ = st_.enabled;
   autostart_ = st_.autostart;
   hand_model_ = st_.hand_model;
+  {
+    const fh::SleepGestureInfo g = fh::sleep_gesture_info();
+    sleep_shape_ = g.shape;
+    sleep_enabled_ = g.enabled;
+  }
   // The page that was open last time.
   std::ifstream f(fh::config_dir() + "/ui.json");
   const nlohmann::json j = nlohmann::json::parse(f, nullptr, false);
@@ -131,6 +296,35 @@ void Panel::start_model_build() {
   } else {
     toast("Could not start the model build");
   }
+}
+
+void Panel::start_recording(int hands) {
+  rec_hands_ = hands;
+  rec_ = Rec::Recording;
+  rec_started_s_ = now_s_;
+  rec_state_ = "starting";
+  rec_shape_ = fht::GestureShape{};
+  api_->run({"gesture", "record", hands == 2 ? "two" : "one"});
+}
+
+// The tracker's progress (gesture_files.h): "state = holding 40" and the shape it sees.
+void Panel::read_recording() {
+  std::string text;
+  {
+    std::ifstream f(fht::gesture_progress_file());
+    std::stringstream ss;
+    ss << f.rdbuf();
+    text = ss.str();
+  }
+  const size_t eq = text.find('=');
+  const size_t nl = text.find('\n');
+  std::string state = eq != std::string::npos && eq < nl ? text.substr(eq + 1, nl - eq - 1) : "";
+  while (!state.empty() && state.front() == ' ') state.erase(0, 1);
+  if (state.empty() || state == "idle") return;
+  rec_state_ = state;
+  rec_shape_ = fht::gesture_from_text(text);
+  if (state == "done") rec_ = Rec::Done;
+  else if (state.rfind("failed", 0) == 0) rec_ = Rec::Failed;
 }
 
 void Panel::restart_steamvr() {
@@ -421,7 +615,8 @@ void Panel::draw_sidebar(float width, float height) {
 }
 
 void Panel::page_home() {
-  page_title("Home", "Hand tracking for the Steam Frame: your hands in SteamVR and in games. Gestures are off for now.");
+  page_title("Home", "Hand tracking for the Steam Frame: your hands in SteamVR and in games. Pinch and the other "
+                     "gestures are off for now; the sleep gesture works (Gestures).");
   if (switch_row("Start with the headset",
                  "This window opens when SteamVR starts. Tracking runs while the window is open; closing it "
                  "stops tracking until the next start.",
@@ -493,6 +688,178 @@ void Panel::page_hands() {
        "and run: framehands hands <name>.");
 }
 
+void Panel::gesture_picture(const fht::GestureShape& g, ImVec2 size, bool live) {
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  dl->AddRectFilled(p, ImVec2(p.x + size.x, p.y + size.y), IM_COL32(15, 17, 21, 255), 10);
+  // A soft spotlight behind the hands.
+  const ImVec2 c(p.x + size.x * 0.5f, p.y + size.y * 0.5f);
+  for (int i = 6; i >= 1; --i) dl->AddCircleFilled(c, size.y * 0.09f * i, IM_COL32(26, 159, 255, 5), 48);
+  if (live) dl->AddRect(p, ImVec2(p.x + size.x, p.y + size.y), fade(kAccent, 0.6f), 10, 0, 2.0f);
+  const float u = std::min(size.x / (g.hands == 2 ? 14.5f : 9.0f), size.y / 11.5f);
+  if (g.hands)
+    draw_gesture(dl, ImVec2(c.x, c.y + u * 0.9f), u, g, 1.0f, kAccent);
+  else
+    draw_text(dl, fonts_.small, ImVec2(c.x - text_size(fonts_.small, "No hands seen").x * 0.5f, c.y - 10), kDim,
+              "No hands seen");
+  advance_to(p.x, p.y + size.y);
+}
+
+void Panel::page_gestures() {
+  page_title("Gestures", "Hand shapes that control FrameHands. Hold one still for a second.");
+
+  // The sleep gesture: picture on the left, what it does on the right.
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const float w = ImGui::GetContentRegionAvail().x;
+  const float pic_w = std::min(420.0f, w * 0.45f), pic_h = 280.0f, h = pic_h + 40;
+  dl->AddRectFilled(p, ImVec2(p.x + w, p.y + h), kCard, 10);
+  ImGui::SetCursorScreenPos(ImVec2(p.x + 20, p.y + 20));
+  gesture_picture(sleep_shape_, ImVec2(pic_w, pic_h), false);
+  const float tx = p.x + 20 + pic_w + 36, tw = p.x + w - 28 - tx;
+  float y = p.y + 30;
+  draw_text(dl, fonts_.title, ImVec2(tx, y), IM_COL32_WHITE, "Sleep");
+  y += fonts_.title->FontSize + 12;
+  // State chip.
+  {
+    const bool on = sleep_enabled_ && enabled_;
+    const char* chip = !on ? "Off" : st_.asleep ? "Asleep now" : "Awake";
+    const ImU32 cc = !on ? kDim : st_.asleep ? kAccent : kGreen;
+    const ImVec2 ts = text_size(fonts_.small, chip);
+    dl->AddRectFilled(ImVec2(tx, y), ImVec2(tx + ts.x + 44, y + ts.y + 14), fade(cc, 0.16f), (ts.y + 14) * 0.5f);
+    dl->AddCircleFilled(ImVec2(tx + 18, y + (ts.y + 14) * 0.5f), 6, cc, 16);
+    draw_text(dl, fonts_.small, ImVec2(tx + 32, y + 7), cc, chip);
+    y += ts.y + 14 + 20;
+  }
+  const char* what =
+      "Hold it for a second and hand tracking sleeps: your hands go away and the tracking model runs only a few "
+      "times a second, so the headset stays cooler (typing at a PC, watching something). Hold it again and the "
+      "hands come back.";
+  draw_text(dl, fonts_.small, ImVec2(tx, y), kText, what, tw);
+  y += text_size(fonts_.small, what, tw).y + 18;
+  const std::string desc = (st_.sleep_recorded ? "Your gesture. " : "The triangle (default). ") + describe_gesture(sleep_shape_) + ".";
+  draw_text(dl, fonts_.small, ImVec2(tx, y), kDim, desc.c_str(), tw);
+  advance_to(p.x, p.y + h + 4);
+
+  ImGui::Dummy(ImVec2(1, 12));
+  if (switch_row("Sleep gesture", "Turn it off if it gets in your way; tracking then never sleeps.", sleep_enabled_)) {
+    sleep_enabled_ = !sleep_enabled_;
+    local_until_s_ = now_s_ + 6.0;
+    api_->run({"gesture", sleep_enabled_ ? "on" : "off"});
+    toast(sleep_enabled_ ? "Sleep gesture on" : "Sleep gesture off");
+  }
+
+  if (rec_ != Rec::None) {
+    gesture_recorder();
+    return;
+  }
+  ImGui::Dummy(ImVec2(1, 16));
+  if (button("Change gesture", true)) rec_ = Rec::Choose;
+  if (st_.sleep_recorded) {
+    ImGui::SameLine(0, 16);
+    if (button("Use the triangle again", false)) {
+      api_->run({"gesture", "reset"});
+      sleep_shape_ = fht::triangle_shape();
+      st_.sleep_recorded = false;
+      local_until_s_ = now_s_ + 6.0;
+      toast("Sleep gesture: the triangle");
+    }
+  }
+  ImGui::Dummy(ImVec2(1, 20));
+  note("Good gestures are still shapes with fingers clearly straight or curled, or hands touching: a V, horns, a "
+       "thumb up, the triangle. Shapes hands make by themselves (an open hand, a fist, pointing, the pinch) are "
+       "turned down, and so are waves and other moves.");
+}
+
+void Panel::gesture_recorder() {
+  section("Change gesture");
+  if (rec_ == Rec::Choose) {
+    note("One hand or two? A one-hand gesture works with either hand.");
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float gap = 20.0f, cw = std::min(420.0f, (avail - gap) / 2), ch = 120.0f;
+    const ImVec2 a = ImGui::GetCursorScreenPos();
+    if (option_card("One hand", "Make the shape with one hand; either hand works then.", rec_hands_ == 1, false, cw, ch))
+      rec_hands_ = 1;
+    ImGui::SetCursorScreenPos(ImVec2(a.x + cw + gap, a.y));
+    if (option_card("Two hands", "Both hands together, like the triangle. The hardest to make by accident.",
+                    rec_hands_ == 2, false, cw, ch))
+      rec_hands_ = 2;
+    advance_to(a.x, a.y + ch + 24);
+    if (!st_.tracker) {
+      note("Hand tracking isn't running. Turn it on to record a gesture.", kWarn);
+    } else if (button("Start", true)) {
+      start_recording(rec_hands_);
+    }
+    ImGui::SameLine(0, 16);
+    if (button("Cancel", false)) rec_ = Rec::None;
+    return;
+  }
+
+  // Recording, and its result: the live picture on the left, the step on the right.
+  const ImVec2 p = ImGui::GetCursorScreenPos();
+  const float w = ImGui::GetContentRegionAvail().x;
+  const float pic_w = std::min(420.0f, w * 0.45f), pic_h = 280.0f;
+  ImGui::SetCursorScreenPos(p);
+  gesture_picture(rec_shape_, ImVec2(pic_w, pic_h), rec_ == Rec::Recording);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float tx = p.x + pic_w + 36, tw = p.x + w - tx;
+  float y = p.y + 8;
+  auto line = [&](ImFont* f, ImU32 c, const std::string& s) {
+    draw_text(dl, f, ImVec2(tx, y), c, s.c_str(), tw);
+    y += text_size(f, s.c_str(), tw).y + 14;
+  };
+  if (rec_ == Rec::Recording) {
+    const bool two = rec_hands_ == 2;
+    line(fonts_.bold, IM_COL32_WHITE, two ? "Show the gesture with both hands" : "Show the gesture with one hand");
+    std::string hint = "Hold your hands in front of you, where the headset can see them, and keep the shape still.";
+    int percent = 0;
+    if (rec_state_ == "only-one") hint = "Two hands are seen: show only the one that makes the gesture.";
+    else if (rec_state_ == "waiting" || rec_state_ == "starting")
+      hint = two ? "Looking for both hands... hold them up in front of you." : "Looking for your hand... hold it up in front of you.";
+    else if (rec_state_.rfind("holding ", 0) == 0) {
+      percent = std::clamp(std::atoi(rec_state_.c_str() + 8), 0, 100);
+      hint = "Hold still...";
+    }
+    line(fonts_.small, kDim, hint);
+    const float bh = 14;
+    dl->AddRectFilled(ImVec2(tx, y), ImVec2(tx + tw, y + bh), kTrack, bh * 0.5f);
+    if (percent > 0) dl->AddRectFilled(ImVec2(tx, y), ImVec2(tx + std::max(bh, tw * percent / 100.0f), y + bh), kAccent, bh * 0.5f);
+    y += bh + 24;
+    ImGui::SetCursorScreenPos(ImVec2(tx, y));
+    if (button("Cancel", false)) {
+      api_->run({"gesture", "cancel"});
+      rec_ = Rec::None;
+    }
+    y += 60;
+  } else if (rec_ == Rec::Done) {
+    line(fonts_.bold, kGreen, "Got it");
+    line(fonts_.small, kDim, describe_gesture(rec_shape_) + ". Save it as your sleep gesture?");
+    ImGui::SetCursorScreenPos(ImVec2(tx, y));
+    if (button("Save", true)) {
+      api_->run({"gesture", "save"});
+      sleep_shape_ = rec_shape_;
+      st_.sleep_recorded = true;
+      local_until_s_ = now_s_ + 6.0;
+      rec_ = Rec::None;
+      toast("Sleep gesture saved");
+    }
+    ImGui::SameLine(0, 16);
+    if (button("Try again", false)) start_recording(rec_hands_);
+    ImGui::SameLine(0, 16);
+    if (button("Cancel", false)) rec_ = Rec::None;
+    y += 60;
+  } else {  // Failed
+    line(fonts_.bold, kWarn, "That didn't work");
+    line(fonts_.small, kText, rec_state_.size() > 7 ? rec_state_.substr(7) : "The recording stopped.");
+    ImGui::SetCursorScreenPos(ImVec2(tx, y));
+    if (button("Try again", true)) start_recording(rec_hands_);
+    ImGui::SameLine(0, 16);
+    if (button("Cancel", false)) rec_ = Rec::None;
+    y += 60;
+  }
+  advance_to(p.x, std::max(p.y + pic_h, y) + 8);
+}
+
 void Panel::page_developers() {
   page_title("Developers", "Control FrameHands from your own apps and scripts. Every command prints one JSON object.");
   section("Commands");
@@ -501,6 +868,8 @@ void Panel::page_developers() {
   command_row("framehands autostart on · off", "Open the window (and so tracking) when SteamVR starts");
   command_row("framehands hands ghost", "The hand you see: off, capsules, ghost, solid, glove");
   command_row("framehands restart-steamvr", "Restart SteamVR: loads or unloads the camera tap and the driver");
+  command_row("framehands gesture record one · two", "Record a sleep gesture from the cameras; then gesture save");
+  command_row("framehands gesture on · off · reset", "Sleep gesture on or off; reset: back to the triangle");
   command_row("framehands restart", "Restart the tracker (after changing handtracking.conf's backend)");
   command_row("framehands models build", "Build UmeTrack's models on the headset (a few minutes)");
   command_row("framehands update [--install]", "Check GitHub releases for a newer version, or install it");
@@ -644,7 +1013,8 @@ void Panel::draw() {
   switch (page_) {
     case 0: page_home(); break;
     case 1: page_hands(); break;
-    case 2: page_developers(); break;
+    case 2: page_gestures(); break;
+    case 3: page_developers(); break;
     default: page_about(); break;
   }
   ImGui::Dummy(ImVec2(1, 40));
@@ -697,6 +1067,11 @@ bool Panel::tick(double now_s) {
     }
   }
 
+  if (rec_ == Rec::Recording && now_s >= rec_read_s_ + 0.1 && now_s > rec_started_s_ + 0.3) {
+    rec_read_s_ = now_s;
+    read_recording();
+    redraw = true;
+  }
   const unsigned g = api_->generation();
   if (g != seen_gen_) {
     seen_gen_ = g;
@@ -711,6 +1086,8 @@ bool Panel::tick(double now_s) {
       enabled_ = st_.enabled;
       autostart_ = st_.autostart;
       hand_model_ = st_.hand_model;
+      sleep_enabled_ = st_.sleep_enabled;
+      sleep_shape_ = fh::sleep_gesture_info().shape;
     }
   }
   if (!toast_.empty() && now_s >= toast_until_s_) {

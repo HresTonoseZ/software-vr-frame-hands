@@ -381,16 +381,18 @@ bool find_setting(const std::string& text, const std::string& key, size_t* line_
 }
 }  // namespace
 
-std::string driver_setting(const std::string& key, const std::string& def) {
+namespace {
+
+std::string file_setting(const std::string& file, const std::string& key, const std::string& def) {
   std::string text, v;
-  if (read_text_file(driver_txt(), text) && find_setting(text, key, nullptr, nullptr, &v) && !v.empty()) return v;
+  if (read_text_file(file, text) && find_setting(text, key, nullptr, nullptr, &v) && !v.empty()) return v;
   return def;
 }
 
-bool set_driver_setting(const std::string& key, const std::string& value, std::string* err) {
+bool set_file_setting(const std::string& file, const std::string& key, const std::string& value, std::string* err) {
   ensure_user_configs();
   std::string text;
-  read_text_file(driver_txt(), text);
+  read_text_file(file, text);
   size_t a = 0, b = 0;
   const std::string line = key + " = " + value;
   if (find_setting(text, key, &a, &b, nullptr)) {
@@ -399,12 +401,80 @@ bool set_driver_setting(const std::string& key, const std::string& value, std::s
     if (!text.empty() && text.back() != '\n') text += '\n';
     text += line + "\n";
   }
-  if (!write_text_file_atomic(driver_txt(), text)) {
-    if (err) *err = "cannot write " + driver_txt();
+  if (!write_text_file_atomic(file, text)) {
+    if (err) *err = "cannot write " + file;
     return false;
   }
   return true;
 }
+
+}  // namespace
+
+std::string driver_setting(const std::string& key, const std::string& def) { return file_setting(driver_txt(), key, def); }
+
+bool set_driver_setting(const std::string& key, const std::string& value, std::string* err) {
+  return set_file_setting(driver_txt(), key, value, err);
+}
+
+std::string tracker_conf() { return config_dir() + "/handtracking.conf"; }
+
+std::string tracker_setting(const std::string& key, const std::string& def) {
+  return file_setting(tracker_conf(), key, def);
+}
+
+bool set_tracker_setting(const std::string& key, const std::string& value, std::string* err) {
+  return set_file_setting(tracker_conf(), key, value, err);
+}
+
+// ---------------------------------------------------------------- gestures --
+
+SleepGestureInfo sleep_gesture_info() {
+  SleepGestureInfo g;
+  const std::string on = tracker_setting("sleep_gesture", "1");
+  g.enabled = !(on == "0" || on == "false" || on == "off" || on == "no");
+  std::string text;
+  if (read_text_file(fht::sleep_gesture_file(), text)) g.shape = fht::gesture_from_text(text);
+  g.recorded = g.shape.hands != 0;
+  if (!g.recorded) g.shape = fht::triangle_shape();
+  std::string state;
+  g.asleep = tracker_running() && read_text_file(fht::sleep_state_file(), state) && state.rfind("asleep", 0) == 0;
+  return g;
+}
+
+bool request_gesture_recording(int hands, std::string* err) {
+  if (!tracker_running()) {
+    if (err) *err = "hand tracking isn't running: turn it on first";
+    return false;
+  }
+  std::remove(fht::sleep_gesture_new_file().c_str());
+  write_text_file_atomic(fht::gesture_progress_file(), "state = starting\n");
+  if (!write_text_file_atomic(fht::gesture_request_file(), hands == 2 ? "record 2\n" : "record 1\n")) {
+    if (err) *err = "cannot write " + fht::gesture_request_file();
+    return false;
+  }
+  return true;
+}
+
+void cancel_gesture_recording() {
+  write_text_file_atomic(fht::gesture_request_file(), "cancel\n");
+  write_text_file_atomic(fht::gesture_progress_file(), "state = idle\n");
+}
+
+bool save_recorded_gesture(std::string* err) {
+  std::string text;
+  if (!read_text_file(fht::sleep_gesture_new_file(), text) || fht::gesture_from_text(text).hands == 0) {
+    if (err) *err = "no recorded gesture to save: record one first";
+    return false;
+  }
+  make_dirs(fht::gesture_dir());
+  if (std::rename(fht::sleep_gesture_new_file().c_str(), fht::sleep_gesture_file().c_str()) != 0) {
+    if (err) *err = "cannot write " + fht::sleep_gesture_file();
+    return false;
+  }
+  return true;
+}
+
+void reset_gesture() { std::remove(fht::sleep_gesture_file().c_str()); }
 
 // --------------------------------------------------------------- the whole --
 
@@ -490,6 +560,14 @@ Status status() {
   return s;
 }
 
+json sleep_gesture_json(const SleepGestureInfo& g) {
+  return {{"enabled", g.enabled},
+          {"asleep", g.asleep},
+          {"gesture", g.recorded ? "recorded" : "triangle"},
+          {"hands", g.shape.hands},
+          {"file", fht::sleep_gesture_file()}};
+}
+
 json status_json(const Status& s) {
   return {{"ok", true},
           {"version", kVersion},
@@ -502,6 +580,7 @@ json status_json(const Status& s) {
           {"driver", {{"registered", s.driver_registered}, {"loaded", s.driver_loaded}, {"path", driver_dir()}}},
           {"hands", {{"model", s.hand_model}, {"drawn", s.handview_running}, {"choices", kHandModels}}},
           {"models", {{"umetrack", s.umetrack_models}, {"building", s.models_building}, {"folder", umetrack_dir()}}},
+          {"sleep", sleep_gesture_json(sleep_gesture_info())},
           {"pc", s.pc.address.empty() ? json(nullptr)
                                       : json{{"address", s.pc.address}, {"running", s.pc.running},
                                              {"installed", s.pc.installed}, {"update", s.pc.update},

@@ -30,6 +30,7 @@
 #include "common/active_model.h"
 #include "common/config.h"
 #include "common/frame_calibration.h"
+#include "common/gesture_files.h"
 #include "common/pacing.h"
 #include "common/cpu_place.h"
 #include "common/cpu_watch.h"
@@ -390,6 +391,33 @@ int main(int argc, char** argv) {
         SleepGesture sleep_gesture(sleep_s);
         bool asleep = false;
         uint64_t sleep_sets = 0;
+        // The recorded gesture (user/gestures/sleep.txt) instead of the triangle, reloaded when it changes; and
+        // recording a new one when the window asks (gesture_files.h).
+        auto set_sleep_state = [&](bool a) {
+            asleep = a;
+            write_small_file(sleep_state_file(), a ? "asleep\n" : "awake\n");
+        };
+        set_sleep_state(false);
+        std::string sleep_shape_text = "-";
+        auto load_sleep_shape = [&] {
+            std::string text;
+            read_small_file(sleep_gesture_file(), text);
+            if (text == sleep_shape_text) return;
+            sleep_shape_text = text;
+            GestureShape g = gesture_from_text(text);
+            sleep_gesture.set_shape(g);
+            if (g.hands)
+                log("sleep: the gesture is your recorded one (%d hand%s, %s)", g.hands, g.hands == 1 ? "" : "s",
+                    sleep_gesture_file().c_str());
+            else
+                log("sleep: the gesture is the triangle (both hands, thumb to thumb, index to index)%s",
+                    text.empty() ? "" : "; the recorded one couldn't be read");
+        };
+        load_sleep_shape();
+        GestureRecorder recorder;
+        auto last_gesture_check = Clock::now();
+        auto last_progress_write = Clock::now();
+        GestureRecorder::State progress_state = GestureRecorder::State::Idle;
         uint32_t seq = 0;
         auto last_gesture_log = Clock::now();
         // Which head pose goes with a camera frame: the one at the frame's stamp plus head_time_offset_ms. If the
@@ -418,6 +446,27 @@ int main(int argc, char** argv) {
         std::vector<ImagePtr> set;
         std::vector<std::string> set_roles;
         while (!g_stop) {
+            if (Clock::now() - last_gesture_check > std::chrono::milliseconds(200)) {
+                last_gesture_check = Clock::now();
+                std::string req;
+                if (read_small_file(gesture_request_file(), req)) {
+                    std::remove(gesture_request_file().c_str());
+                    if (req.rfind("record", 0) == 0) {
+                        const int n = req.find('2') != std::string::npos ? 2 : 1;
+                        recorder.start(n, 0);
+                        recorder.timeout_ms = 30000;
+                        progress_state = GestureRecorder::State::Idle;  // written on the first frame
+                        if (asleep) set_sleep_state(false);
+                        log("gesture: recording a %d-hand gesture for the window", n);
+                    } else if (req.rfind("cancel", 0) == 0 && recorder.active()) {
+                        recorder.cancel();
+                        write_small_file(gesture_progress_file(), recorder.progress_text());
+                        log("gesture: recording cancelled");
+                    }
+                }
+                static int ticks = 0;
+                if (++ticks % 5 == 0) load_sleep_shape();
+            }
             if (proc_cfg_changed.exchange(false)) {
                 std::lock_guard<std::mutex> l(proc_cfg_m);
                 proc[0].configure(proc_cfg);
@@ -426,7 +475,7 @@ int main(int argc, char** argv) {
                 sleep_s = SleepSettings::from(proc_cfg);
                 sleep_gesture.set_settings(sleep_s);
                 if (asleep && !sleep_s.enabled) {
-                    asleep = false;
+                    set_sleep_state(false);
                     log("sleep: off (sleep_gesture = 0): tracking again");
                 }
                 int64_t ho = static_cast<int64_t>(proc_cfg.get_double("head_time_offset_ms", 0) * 1e6);
@@ -576,15 +625,35 @@ int main(int argc, char** argv) {
             }
             for (int k = 0; k < 2; ++k)
                 if (in.paused & (1 << k)) o.hands[k].tracked = false;  // every backend, even ones that ignore it
-            if (run_backend && !in.frames.empty() &&
+            if (recorder.active() && !in.frames.empty()) {
+                const int64_t t = in.frames[0].timestamp_ns;
+                if (recorder.state() == GestureRecorder::State::Waiting && progress_state == GestureRecorder::State::Idle &&
+                    recorder.percent() == 0)
+                    recorder.start(recorder.hands(), t);  // the clock starts with the first frame
+                recorder.update(t, o.hands[0], o.hands[1]);
+                const auto now = Clock::now();
+                if (recorder.state() != progress_state || now - last_progress_write > std::chrono::milliseconds(100)) {
+                    progress_state = recorder.state();
+                    last_progress_write = now;
+                    if (recorder.state() == GestureRecorder::State::Done) {
+                        mkdir(gesture_dir().c_str(), 0755);
+                        write_small_file(sleep_gesture_new_file(), gesture_to_text(recorder.result()));
+                        log("gesture: recorded:\n%s", gesture_to_text(recorder.result()).c_str());
+                    } else if (recorder.state() == GestureRecorder::State::Failed) {
+                        log("gesture: recording failed: %s", recorder.why().c_str());
+                    }
+                    write_small_file(gesture_progress_file(), recorder.progress_text());
+                }
+            }
+            if (run_backend && !recorder.active() && !in.frames.empty() &&
                 sleep_gesture.update(in.frames[0].timestamp_ns, o.hands[0], o.hands[1])) {
-                asleep = !asleep;
+                set_sleep_state(!asleep);
                 sleep_sets = 1;  // the next run is sleep_track_every sets from now
                 if (asleep)
-                    log("sleep: triangle held: tracking asleep (the hand model runs on 1 set in %d, no hands sent); "
-                        "the triangle again wakes it", sleep_s.track_every);
+                    log("sleep: gesture held: tracking asleep (the hand model runs on 1 set in %d, no hands sent); "
+                        "the gesture again wakes it", sleep_s.track_every);
                 else
-                    log("sleep: triangle held: tracking awake");
+                    log("sleep: gesture held: tracking awake");
             }
             if (asleep)
                 for (auto& h : o.hands) h.tracked = false;
@@ -1183,6 +1252,7 @@ int main(int argc, char** argv) {
     box.cv.notify_all();
     worker.join();
     clear_active_model();
+    std::remove(sleep_state_file().c_str());
     std::remove(pc_state_path().c_str());
     log("stopped");
     return 0;

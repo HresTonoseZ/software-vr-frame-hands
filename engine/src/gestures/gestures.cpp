@@ -298,14 +298,15 @@ bool SleepGesture::triangle(const HandState& l, const HandState& r, float touch_
 }
 
 bool SleepGesture::update(int64_t t, const HandState& left, const HandState& right) {
-    if (!left.tracked || !right.tracked) {
+    const bool present = shape_.hands == 1 ? left.tracked || right.tracked : left.tracked && right.tracked;
+    if (!present) {
         from_ = 0;
         if (!gone_) gone_ = t;
         if (t - gone_ >= 1'000'000'000) released_ = true;  // a hand gone a second: let go
         return false;
     }
     gone_ = 0;
-    if (!triangle(left, right, s_.touch_mm)) {
+    if (shape_.hands ? !gesture_matches(shape_, left, right) : !triangle(left, right, s_.touch_mm)) {
         from_ = 0;
         released_ = true;
         return false;

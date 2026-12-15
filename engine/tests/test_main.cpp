@@ -276,6 +276,66 @@ static void test_sleep_gesture() {
     CHECK(fired == 0);
 }
 
+static void test_gesture_shape() {
+    HandState right = make_synthetic_hand(Side::Right, {{0, 0, 0}, {}}, {0, 0}, 0);
+    HandState left = make_synthetic_hand(Side::Left, {{-0.044f, 0, 0}, {}}, {0, 0}, 0);
+    left.joints[static_cast<int>(Joint::ThumbTip)].pose.position = right.pos(Joint::ThumbTip) + Vec3{0.005f, 0, 0};
+    // The measured triangle has thumb on thumb and index on index, and matches the built-in triangle.
+    GestureShape g = measure_gesture(2, left, right);
+    CHECK(g.cross[0][0] == 1 && g.cross[1][1] == 1 && g.cross[2][2] != 1 && g.cross[4][4] == 0);
+    CHECK(gesture_matches(g, left, right));
+    CHECK(triangle_shape().cross[0][0] == 1 && triangle_shape().cross[1][1] == 1);  // drawn; the triangle is matched by SleepGesture::triangle
+    CHECK(too_common(g).empty());
+    // Text and back.
+    GestureShape back = gesture_from_text(gesture_to_text(g));
+    CHECK(back.hands == 2 && back.cross[0][0] == 1 && back.cross[1][1] == 1);
+    CHECK_NEAR(back.hand[1].straight[2], g.hand[1].straight[2], 0.006f);
+    CHECK(gesture_from_text("hands = 2\nleft = 1 1 1\n").hands == 0);
+
+    // One hand: a V (index and middle straight). Either hand matches; a fist or an open hand doesn't.
+    HandState fist = make_synthetic_hand(Side::Right, {{0, 0, 0}, {}}, {0, 1}, 0);
+    HandState v = right;
+    for (int j = static_cast<int>(Joint::RingMetacarpal); j <= static_cast<int>(Joint::LittleTip); ++j)
+        v.joints[j] = fist.joints[j];
+    GestureShape vs = measure_gesture(1, v);
+    CHECK(too_common(vs).empty());
+    HandState none;
+    CHECK(gesture_matches(vs, none, v) && gesture_matches(vs, v, none));
+    CHECK(!gesture_matches(vs, none, fist) && !gesture_matches(vs, right, none));
+    // Everyday shapes are turned down.
+    CHECK(!too_common(measure_gesture(1, right)).empty());  // open hand
+    CHECK(!too_common(measure_gesture(1, make_synthetic_hand(Side::Right, {{0, 0, 0}, {}}, {1, 0}, 0))).empty());  // pinch
+
+    // Recording: waits for the hand, then needs it held still.
+    GestureRecorder rec;
+    const int64_t ms = 1000000;
+    rec.start(1, 0);
+    rec.update(33 * ms, none, none);
+    CHECK(rec.state() == GestureRecorder::State::Waiting);
+    rec.update(66 * ms, v, right);
+    CHECK(rec.state() == GestureRecorder::State::OnlyOne);
+    int t = 100;
+    for (; t < 3000 && rec.active(); t += 33) rec.update(t * ms, none, v);
+    CHECK(rec.state() == GestureRecorder::State::Done && t > 1600 && t < 1800);
+    CHECK(gesture_matches(rec.result(), v, none));
+    CHECK(rec.progress_text().rfind("state = done\n", 0) == 0);
+    // An open hand is recorded but turned down.
+    rec.start(1, 0);
+    for (t = 0; t < 3000 && rec.active(); t += 33) rec.update(t * ms, right, none);
+    CHECK(rec.state() == GestureRecorder::State::Failed && !rec.why().empty());
+    // Nobody shows up: gives up.
+    rec.start(2, 0);
+    for (t = 0; t < 40000 && rec.active(); t += 100) rec.update(t * ms, v, none);
+    CHECK(rec.state() == GestureRecorder::State::Failed);
+
+    // The sleep gesture with a recorded one-hand shape.
+    SleepGesture sg;
+    sg.set_shape(vs);
+    int fired = 0;
+    for (t = 0; t <= 1500; t += 33) fired += sg.update(t * ms, none, v);
+    CHECK(fired == 1);
+}
+
 static void test_dashboard() {
     DashboardSettings s;
     s.hand = 0;  // left
@@ -1756,6 +1816,7 @@ int main() {
     test_aim();
     test_dashboard();
     test_sleep_gesture();
+    test_gesture_shape();
     test_one_euro();
     test_synthetic_hand();
     test_skeleton();

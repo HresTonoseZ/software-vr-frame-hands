@@ -6,6 +6,7 @@
 #include <string>
 
 #include "api_client.h"
+#include "gestures/gesture_shape.h"
 #include "imgui.h"
 
 struct UiFonts {
@@ -36,6 +37,10 @@ class Panel {
   void draw_sidebar(float width, float height);
   void page_home();
   void page_hands();
+  void page_gestures();
+  void gesture_recorder();  // the "Change gesture" steps on the Gestures page
+  // A gesture drawn as hands (seen from behind, fingers up), in a dark rounded box.
+  void gesture_picture(const fht::GestureShape& g, ImVec2 size, bool live);
   void page_developers();
   void page_about();
 
@@ -62,6 +67,8 @@ class Panel {
   void start_model_build();
   void restart_steamvr();
   void set_autostart(bool on);
+  void start_recording(int hands);
+  void read_recording();
   void save_ui();  // remembers the open page
   void start_update();
   void draw_update_progress();
@@ -105,4 +112,13 @@ class Panel {
   std::string update_progress_;
   double update_read_s_ = 0;
   double now_s_ = 0;
+
+  // Gestures page.
+  fht::GestureShape sleep_shape_;     // the gesture in use (read with the status)
+  bool sleep_enabled_ = true;
+  enum class Rec { None, Choose, Recording, Done, Failed } rec_ = Rec::None;
+  int rec_hands_ = 2;
+  double rec_started_s_ = 0, rec_read_s_ = 0;
+  std::string rec_state_;             // "waiting", "only-one", "holding 40", "done", "failed ..."
+  fht::GestureShape rec_shape_;       // what the cameras see now, or the recorded result
 };

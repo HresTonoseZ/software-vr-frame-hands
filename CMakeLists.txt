@@ -78,6 +78,7 @@ if(WIN32)
     ${E}/src/common/synthetic_hand.cpp
     ${E}/src/common/udp.cpp
     ${E}/src/gestures/gestures.cpp
+    ${E}/src/gestures/gesture_shape.cpp
     ${E}/src/output/hand_processor.cpp
     ${E}/src/output/packet.cpp
     ${E}/src/output/steamvr_skeleton.cpp)
@@ -168,6 +169,7 @@ add_library(fht_core STATIC
   ${E}/src/common/synthetic_hand.cpp
   ${E}/src/common/udp.cpp
   ${E}/src/gestures/gestures.cpp
+  ${E}/src/gestures/gesture_shape.cpp
   ${E}/src/output/hand_processor.cpp
   ${E}/src/output/packet.cpp
   ${E}/src/output/steamvr_skeleton.cpp)
@@ -244,7 +246,7 @@ target_link_options(framehands-handview PRIVATE -static-libstdc++ -static-libgcc
 # ------------------------------------------------------------------ app --
 add_library(framehands_core STATIC src/core.cpp src/autostart.cpp src/openvr_loader.cpp)
 target_include_directories(framehands_core PUBLIC src "${DEPS}/openvr/headers")
-target_link_libraries(framehands_core PUBLIC nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
+target_link_libraries(framehands_core PUBLIC nlohmann_json::nlohmann_json fht_core ${CMAKE_DL_LIBS})
 target_compile_definitions(framehands_core PUBLIC FRAMEHANDS_VERSION="${PROJECT_VERSION}"
   FRAMEHANDS_COMMIT="${FRAMEHANDS_COMMIT}" FRAMEHANDS_REPO="${FRAMEHANDS_REPO}")
 target_compile_options(framehands_core PRIVATE ${FRAMEHANDS_WARNINGS})
