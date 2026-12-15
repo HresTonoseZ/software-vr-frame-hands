@@ -247,8 +247,9 @@ private:
     // Reject fused hands that can't be real: behind the face, out of reach, or the wrong size.
     static bool plausible(const Hand3D& h) {
         Vec3 w = h.joints[0];
-        float span = distance(w, h.joints[12]);  // wrist to middle fingertip
-        return w.z < 0.10f && length(w) < 1.1f && span > 0.06f && span < 0.30f;
+        // Wrist to middle knuckle for the size (wrist to fingertip rejected fists), the fingertip not impossibly far.
+        const float palm = distance(w, h.joints[9]), span = distance(w, h.joints[12]);
+        return w.z < 0.10f && length(w) < 1.1f && palm > 0.045f && palm < 0.16f && span < 0.30f;
     }
 
     // False-find memory, per camera: a find in nearly the same place and size as one the landmark model

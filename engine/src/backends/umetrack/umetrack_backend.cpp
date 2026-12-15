@@ -559,9 +559,11 @@ private:
         return out;
     }
 
+    // The size from the wrist to the middle knuckle (a fist curls the fingertip back to the palm, ~5 cm from the
+    // wrist: wrist to fingertip dropped every fist), and the fingertip not impossibly far.
     static bool plausible(const std::array<Vec3, kMpJoints>& j) {
-        float span = distance(j[0], j[12]);
-        return j[0].z < 0.10f && length(j[0]) < 1.1f && span > 0.06f && span < 0.30f;
+        const float palm = distance(j[0], j[9]), span = distance(j[0], j[12]);
+        return j[0].z < 0.10f && length(j[0]) < 1.1f && palm > 0.045f && palm < 0.16f && span < 0.30f;
     }
 
     struct BgJob {
