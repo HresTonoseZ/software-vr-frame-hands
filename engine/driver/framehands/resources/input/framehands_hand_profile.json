@@ -141,6 +141,18 @@
       ],
       "order": 6
     },
+    "/input/gesture_click": {
+      "type": "button",
+      "click": true,
+      "binding_image_point": [50, 40],
+      "order": 9
+    },
+    "/input/gesture_hold": {
+      "type": "button",
+      "click": true,
+      "binding_image_point": [50, 50],
+      "order": 10
+    },
     "/input/passthrough": {
       "type": "button",
       "click": true,

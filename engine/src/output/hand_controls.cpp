@@ -42,7 +42,7 @@ bool HandControls::fist(const HandState& h, bool held) const {
 
 void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose& room_head, int64_t t) {
     notes.clear();
-    head_button_ = head_button_dash_ = dash_toggle_ = false;
+    head_button_ = head_button_dash_ = dash_toggle_ = clicking_ = false;
     if (!s_.enabled) {
         grab_ = false;
         return;
@@ -104,7 +104,8 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
             }
         }
     }
-    const bool press = grab_ || t < click_until_;
+    clicking_ = t < click_until_;
+    const bool press = grab_ || clicking_;
     if (press && head_mode_) head_button_dash_ = true;
 
     // The right hand's laser: its pointer ray when it's the pointer; else it points at the floor from the wrist, so

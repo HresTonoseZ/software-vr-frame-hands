@@ -718,6 +718,8 @@ int main(int argc, char** argv) {
             if (controls.head_button()) p.hands[1].flags |= wire::kHeadButton;
             if (controls.head_button_dash()) p.hands[1].flags |= wire::kHeadButtonDash;
             if (controls.dashboard_toggle()) p.hands[0].flags |= wire::kDashboardToggle;
+            if (controls.clicking()) p.hands[1].flags |= wire::kGestureClick;
+            if (controls.holding()) p.hands[1].flags |= wire::kGestureHold;
             {  // pass on which hands hold a controller (the Frame's driver sees the controllers; the PC can't)
                 uint8_t held = head_feed.controller_held() & 3;
                 if (held != held_seen) {

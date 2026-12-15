@@ -29,6 +29,9 @@ FrameAwake and FrameFX. The gestures are FrameHands' own (below, and the window'
   (`sleep_gesture` and friends in `handtracking.conf`).
 - **UmeTrack's models** are built on the headset with one button (a few minutes; nothing to install on a PC).
 - A JSON API, so other apps and scripts can control FrameHands.
+- **Gestures for apps with their own pointer** (an overlay that points with your gaze, say): the right hand also has
+  `/input/gesture_click` (a pinch, let go) and `/input/gesture_hold` (a fist held) for SteamVR Input bindings, on the
+  headset and on a PC. Nothing binds them by default, so games and SteamVR's menus are unchanged.
 - Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind.
 - **Hands in PC games** while the Frame streams to a PC: a small SteamVR driver on the PC gets them straight from the
   headset (Steam Link doesn't carry them). Nothing to start on the PC: SteamVR loads the driver.

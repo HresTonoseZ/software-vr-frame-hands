@@ -64,6 +64,11 @@ enum HandFlags : uint8_t {
     kHeadButtonDash = 1 << 3,   // pressed, only while the dashboard is open (a pinch's click, a fist's hold)
     kDashboardToggle = 1 << 4,  // left hand's packet: open the dashboard with the side button (the head pointer
                                 // with it, as the button does) or, open, close it with the left hand's system button
+    // The gesture set's own presses (right hand's packet), whatever is open and whichever pointer is on, for apps that
+    // point by themselves (an overlay with its own gaze pointer): the hand's /input/gesture_click and gesture_hold.
+    // Nothing binds them by default, so games and SteamVR's menus are unchanged.
+    kGestureClick = 1 << 5,  // the right pinch's click (a short press after letting go)
+    kGestureHold = 1 << 6,   // the right fist held (the press held down: a drag)
 };
 
 #pragma pack(push, 1)

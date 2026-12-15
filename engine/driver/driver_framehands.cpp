@@ -313,6 +313,9 @@ public:
         in->CreateBooleanComponent(c, "/input/system/click", &system_click_);
         in->CreateBooleanComponent(c, "/input/recenter/click", &recenter_click_);
         in->CreateBooleanComponent(c, "/input/passthrough/click", &passthrough_click_);
+        // The gesture set's own click and hold (wire::kGestureClick / kGestureHold), for apps with their own pointer.
+        in->CreateBooleanComponent(c, "/input/gesture_click/click", &gesture_click_);
+        in->CreateBooleanComponent(c, "/input/gesture_hold/click", &gesture_hold_);
         // Meta's microgestures: thumb tap (also sent as the index pinch by default); swipes = thumbstick flicks.
         // The stick's click and touch are pointing (index out, others curled), as Steam Link's index_point.
         in->CreateBooleanComponent(c, "/input/thumb_tap/click", &tap_click_);
@@ -632,6 +635,10 @@ public:
             send_bool(system_click_, sys);
             update_gestures(w->gestures);
             send_bool(recenter_click_, system_button_ && (w->gestures & wire::kRecenterHeld) != 0);
+            // Not silenced with gestures = 0 (a PC's default): only apps that bind them get them, and the tracker
+            // sends them only with its gesture set on.
+            send_bool(gesture_click_, (w->flags & wire::kGestureClick) != 0);
+            send_bool(gesture_hold_, (w->flags & wire::kGestureHold) != 0);
             if (sys != last_system_) log("%s system button %s", serial(), sys ? "DOWN" : "up");
             last_system_ = sys;
 
@@ -673,6 +680,8 @@ public:
             send_bool(system_click_, false);
             send_bool(recenter_click_, false);
             send_bool(passthrough_click_, false);
+            send_bool(gesture_click_, false);
+            send_bool(gesture_hold_, false);
             pt_active_ = false;
             if (debug_view_ && debug_was_valid_) send_debug(false, {}, {}, {});
             update_gestures(0);
@@ -1316,6 +1325,7 @@ private:
     const char* gap_why_ = "";
     vr::VRInputComponentHandle_t pinch_value_[4]{}, pinch_click_[4]{};
     vr::VRInputComponentHandle_t grip_value_{}, grip_click_{}, system_click_{}, recenter_click_{}, passthrough_click_{}, skeleton_{};
+    vr::VRInputComponentHandle_t gesture_click_{}, gesture_hold_{};
     vr::VRInputComponentHandle_t tap_click_{}, swipe_x_{}, swipe_y_{}, swipe_click_{}, swipe_touch_{};
     uint8_t last_gestures_ = 0;
     // Inputs go to SteamVR only when they change (SteamVR keeps the last value). Steam Link on the Frame logs a

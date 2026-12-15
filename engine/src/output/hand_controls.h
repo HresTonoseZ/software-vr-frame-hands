@@ -46,6 +46,7 @@ public:
     bool pointer() const { return head_mode_; }  // the head pointer (else the right hand's laser), as far as we know
     bool dashboard_toggle() const { return dash_toggle_; }  // the left fist: wire::kDashboardToggle
     bool holding() const { return grab_; }       // the fist holds the button
+    bool clicking() const { return clicking_; }  // the pinch's click is on (wire::kGestureClick)
     // Press the headset's side button now (wire::kHeadButton), or only if the dashboard is open (kHeadButtonDash).
     bool head_button() const { return head_button_; }
     bool head_button_dash() const { return head_button_dash_; }
@@ -63,6 +64,7 @@ private:
     int64_t fist_from_ = 0;
     bool pinching_ = false, pinch_spoilt_ = false;
     int64_t pinch_from_ = 0, click_until_ = 0;
+    bool clicking_ = false;
     bool lfist_ = false, lfist_spent_ = false;
     int64_t lfist_from_ = 0, system_until_ = 0;
     bool ok_ = false, ok_spent_ = false;
