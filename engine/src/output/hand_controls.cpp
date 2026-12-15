@@ -68,11 +68,10 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
     notes.clear();
     head_button_ = head_button_dash_ = dash_toggle_ = clicking_ = false;
     if (!s_.enabled) {
-        grab_ = lhold_ = false;
+        grab_ = false;
         return;
     }
     const bool right_pinch = r.hand.tracked && (r.buttons & wire::kIndexPinch) != 0;
-    const bool left_pinch = l.hand.tracked && (l.buttons & wire::kIndexPinch) != 0;
     const Pose hand_aim = r.aim;  // HandProcessor's pointer ray (head-relative)
     for (HandFrame* f : {&l, &r}) {
         f->buttons = 0;
@@ -156,14 +155,8 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
         const bool f = fist(l.hand, lfist_);
         if (f && !lfist_) lfist_from_ = t;
         lfist_ = f;
-        // While the right hand holds: the left pinch held is a second hold (turning and moving what the right
-        // carries), and neither the dashboard nor passthrough can start.
-        if (left_pinch && !lpinch_from_) lpinch_from_ = t;
-        if (!left_pinch) lpinch_from_ = 0;
-        const bool was = lhold_;
-        lhold_ = left_pinch && (lhold_ || (grab_ && t - lpinch_from_ >= ms(s_.left_hold_ms)));
-        if (lhold_ && !was) notes.push_back("left hold (left pinch while the right holds)");
-        if (grab_ || lhold_) seq_[0].armed_until = 0;
+        // While the right hand holds (carrying something), neither the dashboard nor passthrough can start.
+        if (grab_) seq_[0].armed_until = 0;
         if (f && armed(0, t) && faces(l.hand) && t - lfist_from_ >= ms(s_.seq_pose_ms)) {
             seq_[0].armed_until = 0;
             system_until_ = t + ms(150);
