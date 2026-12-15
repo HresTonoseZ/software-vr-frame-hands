@@ -38,9 +38,10 @@ class Panel {
   void page_home();
   void page_hands();
   void page_gestures();
-  // One gesture: drawn as hands (seen from behind, fingers up) on the left, what it does on the right.
+  // One gesture: drawn as hands (seen from behind, fingers up) on the left, what it does on the right. first: a
+  // two-pose gesture's first pose, drawn before it with an arrow.
   void gesture_card(const fht::GestureShape& g, const char* title, const char* how, const char* what,
-                    const char* chip = nullptr, ImU32 chip_colour = 0);
+                    const char* chip = nullptr, ImU32 chip_colour = 0, const fht::GestureShape* first = nullptr);
   void page_developers();
   void page_about();
 

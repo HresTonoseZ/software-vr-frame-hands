@@ -27,6 +27,7 @@ float finger_straightness(const HandState& h, int finger);
 GestureShape triangle_shape();     // sleep: both hands, thumb on thumb, index on index
 GestureShape open_hands_shape();   // recenter: both hands open, palms towards you
 GestureShape ok_shape();           // passthrough: thumb on index, the other fingers straight
+GestureShape palm_shape();         // an open hand (two-pose gestures start with its palm towards you)
 GestureShape gun_shape();          // the pointer on / off: index and thumb out, the others curled
 GestureShape pinch_shape();        // click: thumb on index, the others relaxed
 GestureShape fist_shape();         // hold: a fist

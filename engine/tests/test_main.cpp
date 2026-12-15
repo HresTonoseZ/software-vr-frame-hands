@@ -293,8 +293,8 @@ static void test_hand_controls() {
     HandState flat = right_at(here, {}, {0, 0});
     HandState gunh = right_at(here, {}, {0, 1});  // index straight, the others curled, thumb out
     HandState pinch = right_at(here, {}, {1, 0});
-    auto make_fist = [&](Vec3 p, Quat q) {
-        HandState f = right_at(p, q, {0, 1});
+    auto make_fist = [&](Vec3 p, Quat q, Side hand_side = Side::Right) {
+        HandState f = make_synthetic_hand(hand_side, {p, q}, {0, 1}, 0);
         const Vec3 side = rotate(q, {-0.02f, 0, 0});
         for (int k = 0; k < 5; ++k) {
             f.joints[static_cast<int>(Joint::IndexMetacarpal) + k] = f.joints[static_cast<int>(Joint::MiddleMetacarpal) + k];
@@ -304,6 +304,7 @@ static void test_hand_controls() {
         f.joints[static_cast<int>(Joint::ThumbTip)].pose.position = f.pos(Joint::IndexIntermediate) + rotate(q, {0, -0.02f, 0});
         return f;
     };
+    const Quat palms = quat_from_basis({-1, 0, 0}, {0, 0, -1}, {0, -1, 0});  // fingers up, back of the hand away
     HandState none;
     none.side = Side::Left;
     HandControlSettings with_gun;
@@ -333,8 +334,17 @@ static void test_hand_controls() {
     for (int k = 0; k < 35; ++k) { step(pinch, true); clicked += hc.head_button_dash(); }
     for (int k = 0; k < 6; ++k) { step(flat, false); clicked += hc.head_button_dash(); }
     CHECK(clicked == 0);
-    // The fist: the side button held while it lasts.
-    for (int k = 0; k < 7; ++k) step(make_fist(here, {}), false);
+    // A fist alone: nothing.
+    for (int k = 0; k < 15; ++k) step(make_fist(here, {}), false);
+    CHECK(!hc.holding() && !hc.head_button_dash());
+    step(flat, false);
+    // The palm towards you, then a fist towards you: the side button held while the fist lasts.
+    auto palm_then_fist = [&]() {
+        for (int k = 0; k < 9; ++k) step(right_at(here, palms, {0, 0}), false);
+        for (int k = 0; k < 3; ++k) step(flat, false);  // on the way
+        for (int k = 0; k < 7; ++k) step(make_fist(here, palms), false);
+    };
+    palm_then_fist();
     CHECK(hc.holding() && hc.head_button_dash());
     for (int k = 0; k < 30; ++k) step(make_fist(here + Vec3{0, 0, 0.1f}, {}), false);
     CHECK(hc.head_button_dash());
@@ -351,45 +361,39 @@ static void test_hand_controls() {
     for (int k = 0; k < 6; ++k) clicked += (step(pinch, true).buttons & wire::kIndexPinch) != 0;
     for (int k = 0; k < 6; ++k) { clicked += (step(flat, false).buttons & wire::kIndexPinch) != 0; CHECK(!hc.head_button_dash()); }
     CHECK(clicked >= 3 && clicked <= 4);
-    for (int k = 0; k < 7; ++k) r = step(make_fist(here, {}), false);
+    palm_then_fist();
+    r = step(make_fist(here, {}), false);
     CHECK((r.buttons & wire::kIndexPinch) && !hc.head_button_dash());
     step(flat, false);
     // The gun again: the head pointer, by a press of the side button.
     pressed = 0;
     for (int k = 0; k < 20; ++k) { step(gunh, false); pressed += hc.head_button(); }
     CHECK(hc.pointer() && pressed >= 4 && pressed <= 6);
-    // The left fist, held: the dashboard (the left system button), once.
-    auto left_fist = [&]() {
-        HandState f = make_fist(here, {});
-        f.side = Side::Left;
-        return f;
-    };
-    int sys = 0;
-    for (int k = 0; k < 40; ++k) {
-        HandFrame lf = frame(left_fist(), false), rf = frame(flat, false);
-        hc.apply(lf, rf, true, head, int64_t(t) * ms);
+    // The left hand: a fist alone, or the OK sign alone: nothing; the palm towards you first: the dashboard, passthrough.
+    HandFrame l;
+    const Vec3 lhere{-0.15f, -0.3f, -0.4f};
+    HandState ok = make_synthetic_hand(Side::Left, {lhere, {}}, {1, 0}, 0);
+    int sys = 0, fired = 0, held = 0;
+    auto left = [&](const HandState& h, bool pinching) {
+        l = frame(h, pinching), r = frame(flat, false);
+        hc.apply(l, r, true, head, int64_t(t) * ms);
         t += 33;
         sys += hc.dashboard_toggle();
-        CHECK(!(lf.buttons & wire::kSystem));
-    }
-    CHECK(sys >= 4 && sys <= 6);
-    HandFrame l;
-
-    // The left OK sign held: passthrough once, on the left hand's packet.
-    HandState ok = make_synthetic_hand(Side::Left, {{-0.15f, -0.5f, -0.3f}, {}}, {1, 0}, 0);
-    int fired = 0, held = 0;
-    for (t = 20000; t < 21300; t += 33) {
-        l = frame(ok, true), r = frame(none, false);
-        r.hand.side = Side::Right;
-        hc.apply(l, r, true, head, t * ms);
         held += (l.buttons & wire::kPassthrough) != 0;
         for (const char* n : hc.notes) fired += std::string(n).find("passthrough") != std::string::npos;
-        CHECK(!(l.buttons & wire::kIndexPinch));  // the left pinch never clicks
-    }
-    CHECK(fired == 1 && held >= 5 && held <= 8);
+        CHECK(!(l.buttons & wire::kSystem) && !(l.buttons & wire::kIndexPinch));
+    };
+    for (int k = 0; k < 40; ++k) left(make_fist(lhere, palms, Side::Left), false);
+    for (int k = 0; k < 40; ++k) left(ok, true);
+    CHECK(sys == 0 && fired == 0);
+    for (int k = 0; k < 9; ++k) left(make_synthetic_hand(Side::Left, {lhere, palms}, {0, 0}, 0), false);
+    for (int k = 0; k < 20; ++k) left(make_fist(lhere, palms, Side::Left), false);
+    CHECK(sys >= 4 && sys <= 6 && fired == 0);
+    for (int k = 0; k < 9; ++k) left(make_synthetic_hand(Side::Left, {lhere, palms}, {0, 0}, 0), false);
+    for (int k = 0; k < 30; ++k) left(ok, true);
+    CHECK(fired == 1 && held >= 5 && held <= 8 && sys <= 6);
 
     // Both open palms towards the eyes: recenter held, after palms_recenter_hold_ms.
-    const Quat palms = quat_from_basis({-1, 0, 0}, {0, 0, -1}, {0, -1, 0});  // fingers up, back of the hand away
     HandState pl = make_synthetic_hand(Side::Left, {{-0.15f, -0.1f, -0.4f}, palms}, {0, 0}, 0);
     HandState pr = make_synthetic_hand(Side::Right, {{0.15f, -0.1f, -0.4f}, palms}, {0, 0}, 0);
     int recenter_from = -1;

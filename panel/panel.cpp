@@ -628,7 +628,7 @@ void Panel::page_hands() {
 }
 
 void Panel::gesture_card(const fht::GestureShape& g, const char* title, const char* how, const char* what,
-                         const char* chip, ImU32 chip_colour) {
+                         const char* chip, ImU32 chip_colour, const fht::GestureShape* first) {
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const ImVec2 p = ImGui::GetCursorScreenPos();
   const float w = ImGui::GetContentRegionAvail().x;
@@ -643,8 +643,20 @@ void Panel::gesture_card(const fht::GestureShape& g, const char* title, const ch
   dl->AddRectFilled(a, b, IM_COL32(15, 17, 21, 255), 10);
   const ImVec2 c((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f);
   for (int i = 6; i >= 1; --i) dl->AddCircleFilled(c, pic_h * 0.09f * i, IM_COL32(26, 159, 255, 5), 48);
-  const float u = g.hands == 2 ? std::min(pic_w / 14.5f, pic_h / 11.5f) : pic_h / 10.0f;
-  draw_gesture(dl, ImVec2(c.x, c.y + u * 0.9f), u, g, 1.0f, kAccent);
+  if (first) {
+    // First pose, an arrow, then the second.
+    const float u = std::min(pic_w / 15.0f, pic_h / 12.0f);
+    const float dx = pic_w * 0.25f;
+    draw_gesture(dl, ImVec2(c.x - dx, c.y + u * 0.9f), u, *first, 1.0f, kAccent);
+    draw_gesture(dl, ImVec2(c.x + dx, c.y + u * 0.9f), u, g, 1.0f, kAccent);
+    const float ay = c.y, ax0 = c.x - u * 1.1f, ax1 = c.x + u * 1.1f;
+    dl->AddLine(ImVec2(ax0, ay), ImVec2(ax1, ay), kAccent, 3.0f);
+    dl->AddTriangleFilled(ImVec2(ax1 + u * 0.5f, ay), ImVec2(ax1 - u * 0.1f, ay - u * 0.4f),
+                          ImVec2(ax1 - u * 0.1f, ay + u * 0.4f), kAccent);
+  } else {
+    const float u = g.hands == 2 ? std::min(pic_w / 14.5f, pic_h / 11.5f) : pic_h / 10.0f;
+    draw_gesture(dl, ImVec2(c.x, c.y + u * 0.9f), u, g, 1.0f, kAccent);
+  }
   // What it is and what it does.
   float y = p.y + 24;
   draw_text(dl, fonts_.bold, ImVec2(tx, y), IM_COL32_WHITE, title);
@@ -663,8 +675,8 @@ void Panel::gesture_card(const fht::GestureShape& g, const char* title, const ch
 }
 
 void Panel::page_gestures() {
-  page_title("Gestures", "What your hands do in SteamVR. Hold a sign still for a moment; nothing else your hands do "
-                         "clicks anything.");
+  page_title("Gestures", "What your hands do in SteamVR. Most start with the open palm towards you, so they don't "
+                         "fire by chance; nothing else your hands do clicks anything.");
   if (switch_row("Gestures", "Off: your hands are shown and nothing more, no pointer and no clicks.", gestures_on_)) {
     gestures_on_ = !gestures_on_;
     local_until_s_ = now_s_ + 6.0;
@@ -676,16 +688,17 @@ void Panel::page_gestures() {
                "Right hand: pinch (thumb on index) and let go.",
                "A click where the dot is (SteamVR's head pointer, a dot where you look, as with the headset's side "
                "button). Only a click: holding the pinch holds nothing. Works while the Steam menu is open.");
+  const fht::GestureShape palm = fht::palm_shape();
   gesture_card(fht::fist_shape(), "Hold and drag",
-               "Right hand: a fist (thumb over the fingers).",
-               "Holds the click while you keep the fist: drag by looking.");
+               "Right hand: open palm towards you, then a fist (palm side still towards you).",
+               "Holds the click while you keep the fist: drag by looking. A fist alone does nothing.", nullptr, 0, &palm);
   gesture_card(fht::fist_shape(), "Steam menu",
-               "Left hand: a fist, held for a moment.",
+               "Left hand: open palm towards you, then a fist towards you, within a second.",
                "Opens the dashboard (with the head pointer, as the side button does) or closes it, as the "
-               "controller's Steam button.");
+               "controller's Steam button.", nullptr, 0, &palm);
   gesture_card(fht::ok_shape(), "Passthrough",
-               "OK sign with the left hand: thumb on index, the other fingers straight.",
-               "Hold it for a moment: passthrough on. Again: off.");
+               "Left hand: open palm towards you, then the OK sign (thumb on index, the other fingers straight).",
+               "Passthrough on. Again: off.", nullptr, 0, &palm);
   gesture_card(fht::open_hands_shape(), "Recenter",
                "Both hands open, palms towards you.",
                "Hold them a bit over a second (SteamVR shows its recenter ring), then lower them: the view recenters where "

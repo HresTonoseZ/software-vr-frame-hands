@@ -19,8 +19,9 @@ FrameAwake and FrameFX. The gestures are FrameHands' own (below, and the window'
 - **Hand tracking** on and off with one switch. Tracking runs while the window is open; closing it
   stops tracking. **Start with the headset**: the window opens when SteamVR starts.
 - **Gestures** (`gesture_set = framehands`). You point with SteamVR's own head pointer (a dot where you look, as the
-  headset's side button turns it on). Right hand: a pinch, let go, clicks there; a fist holds the click (drag). Left
-  hand: a fist opens and closes the dashboard; the OK sign toggles passthrough. Both open hands with the palms towards
+  headset's side button turns it on). Right hand: a pinch, let go, clicks there; open palm towards you, then a
+  fist, holds the click (drag). Left hand: open palm towards you, then a fist, opens and closes the dashboard; open
+  palm, then the OK sign, toggles passthrough (the palm first keeps them from firing by chance). Both open hands with the palms towards
   you, held, recenter. Nothing else clicks. `framehands gestures off` (or the Gestures page) leaves only the hands.
   (`pointer_gun = 1`: a gun with the right hand switches to the hand's own laser and back.)
 - **Sleep** to keep the headset cool while you don't need hands (typing at a PC, say): make a triangle with both

@@ -14,9 +14,10 @@ HandControlSettings HandControlSettings::from(const Config& c) {
     s.gun_hold_ms = c.get_int("pointer_gun_hold_ms", s.gun_hold_ms);
     s.click_ms = c.get_int("pinch_click_ms", s.click_ms);
     s.pinch_max_ms = c.get_int("pinch_click_max_ms", s.pinch_max_ms);
-    s.fist_hold_ms = c.get_int("fist_hold_ms", s.fist_hold_ms);
-    s.left_fist_hold_ms = c.get_int("left_fist_hold_ms", s.left_fist_hold_ms);
-    s.ok_hold_ms = c.get_int("ok_passthrough_hold_ms", s.ok_hold_ms);
+    s.seq_arm_ms = c.get_int("sequence_palm_ms", s.seq_arm_ms);
+    s.seq_window_ms = c.get_int("sequence_window_ms", s.seq_window_ms);
+    s.seq_pose_ms = c.get_int("sequence_pose_ms", s.seq_pose_ms);
+    s.seq_facing_deg = static_cast<float>(c.get_double("sequence_facing_deg", s.seq_facing_deg));
     s.recenter_hold_ms = c.get_int("palms_recenter_hold_ms", s.recenter_hold_ms);
     s.palm_angle_deg = static_cast<float>(c.get_double("palms_recenter_angle_deg", s.palm_angle_deg));
     return s;
@@ -38,6 +39,29 @@ bool HandControls::gun(const HandState& h) const {
 bool HandControls::fist(const HandState& h, bool held) const {
     return h.tracked && finger_straightness(h, 1) < (held ? 0.8f : 0.7f) &&
            DashboardGesture::openness(h) < (held ? 0.45f : 0.3f) && thumb_out_m(h) < (held ? 0.06f : 0.05f);
+}
+
+// An open hand with the palm towards your eyes.
+static bool open_palm(const HandState& h, float angle_deg) {
+    return h.tracked && DashboardGesture::palm_faces(h, Pose{}, angle_deg) && DashboardGesture::openness(h) >= 0.8f &&
+           finger_straightness(h, 1) > 0.85f;
+}
+
+bool HandControls::faces(const HandState& h) const { return DashboardGesture::palm_faces(h, Pose{}, s_.seq_facing_deg); }
+
+// The first pose of a sequence: the open palm towards you, held seq_arm_ms, arms the hand until seq_window_ms after
+// it was last shown.
+void HandControls::arm(int side, const HandState& h, int64_t t) {
+    Seq& q = seq_[side];
+    if (!open_palm(h, s_.palm_angle_deg)) {
+        q.palm_from = 0;
+        return;
+    }
+    if (!q.palm_from) q.palm_from = t;
+    if (t - q.palm_from >= int64_t(s_.seq_arm_ms) * 1000000) {
+        if (q.armed_until <= t) notes.push_back(side ? "right palm: armed" : "left palm: armed");
+        q.armed_until = t + int64_t(s_.seq_window_ms) * 1000000;
+    }
 }
 
 void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose& room_head, int64_t t) {
@@ -78,14 +102,20 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
     }
     if (t < head_until_) head_button_ = true;
 
-    // The fist (thumb over the curled fingers), held a moment: the side button held down (a drag where you look).
+    // Palm towards you, then a fist towards you (the second pose within seq_window_ms): the side button held down
+    // while the fist lasts (a drag where you look). A fist alone does nothing (a pinch's curled fingers looked like one).
+    arm(1, rh, t);
     {
         const bool f = fist(rh, fist_);
         if (f && !fist_) fist_from_ = t;
         fist_ = f;
         const bool was = grab_;
-        grab_ = f && (grab_ || t - fist_from_ >= ms(s_.fist_hold_ms));
-        if (grab_ && !was) notes.push_back(head_mode_ ? "hold (fist): side button down" : "hold (fist): hand pinch down");
+        if (!grab_ && f && armed(1, t) && faces(rh) && t - fist_from_ >= ms(s_.seq_pose_ms)) {
+            grab_ = true;
+            seq_[1].armed_until = 0;
+        }
+        grab_ = grab_ && f;
+        if (grab_ && !was) notes.push_back(head_mode_ ? "hold (right palm, then fist): side button down" : "hold (right palm, then fist): hand pinch down");
     }
 
     // The pinch: a click on letting go (a short pinch, not part of a fist or the gun): a press of the side button.
@@ -126,21 +156,20 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
         }
     }
 
-    // The left fist, held: the dashboard opens (the side button) or closes (the left system button); the driver picks.
+    // The left hand: palm towards you, then (within seq_window_ms) a fist towards you: the dashboard opens (the side
+    // button) or closes (the left system button; the driver picks); or then the OK sign: passthrough.
+    arm(0, l.hand, t);
     {
         const bool f = fist(l.hand, lfist_);
         if (f && !lfist_) lfist_from_ = t;
-        if (!f) lfist_spent_ = false;
         lfist_ = f;
-        if (f && !lfist_spent_ && t - lfist_from_ >= ms(s_.left_fist_hold_ms)) {
-            lfist_spent_ = true;
+        if (f && armed(0, t) && faces(l.hand) && t - lfist_from_ >= ms(s_.seq_pose_ms)) {
+            seq_[0].armed_until = 0;
             system_until_ = t + ms(150);
-            notes.push_back("dashboard (left fist)");
+            notes.push_back("dashboard (left palm, then fist)");
         }
         dash_toggle_ = t < system_until_;
     }
-
-    // The left hand's OK sign: thumb on index, middle, ring and little straight. Held: passthrough, once.
     {
         bool ok = false;
         if (l.hand.tracked) {
@@ -150,12 +179,11 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
             ok = straight && d < (ok_ ? s_.ok_apart_m : s_.ok_touch_m);
         }
         if (ok && !ok_) ok_from_ = t;
-        if (!ok) ok_spent_ = false;
         ok_ = ok;
-        if (ok && !ok_spent_ && t - ok_from_ >= int64_t(s_.ok_hold_ms) * 1000000) {
-            ok_spent_ = true;
+        if (ok && armed(0, t) && t - ok_from_ >= ms(s_.seq_pose_ms)) {
+            seq_[0].armed_until = 0;
             passthrough_until_ = t + 200'000'000;
-            notes.push_back("passthrough (left OK sign)");
+            notes.push_back("passthrough (left palm, then OK)");
         }
         if (t < passthrough_until_ && l.hand.tracked) l.buttons |= wire::kPassthrough;
     }
