@@ -38,10 +38,17 @@ GestureShape ok_shape() {
     return g;
 }
 
-GestureShape raised_hand_shape() {
+GestureShape gun_shape() {
     GestureShape g;
     g.hands = 1;
-    g.hand[0].straight = {0.95f, 0.97f, 0.97f, 0.97f, 0.97f};
+    g.hand[0].straight = {0.97f, 0.97f, 0.42f, 0.42f, 0.42f};
+    return g;
+}
+
+GestureShape fist_shape() {
+    GestureShape g;
+    g.hands = 1;
+    g.hand[0].straight = {0.6f, 0.42f, 0.42f, 0.42f, 0.42f};
     return g;
 }
 

@@ -288,42 +288,77 @@ static void test_hand_controls() {
         return f;
     };
     const Pose head{};  // the room is the head's frame here
-    HandState up = make_synthetic_hand(Side::Right, {{0.15f, -0.1f, -0.4f}, {}}, {0, 0}, 0);
-    HandState down = make_synthetic_hand(Side::Right, {{0.15f, -0.6f, -0.3f}, {}}, {0, 0}, 0);
+    auto right_at = [](Vec3 p, Quat q, SyntheticPose sp) { return make_synthetic_hand(Side::Right, {p, q}, sp, 0); };
+    const Vec3 here{0.15f, -0.3f, -0.4f};
+    HandState flat = right_at(here, {}, {0, 0});
+    HandState gunh = right_at(here, {}, {0, 1});  // index straight, the others curled, thumb out
+    HandState pinch = right_at(here, {}, {1, 0});
+    auto make_fist = [&](Vec3 p, Quat q) {
+        HandState f = right_at(p, q, {0, 1});
+        const Vec3 side = rotate(q, {-0.02f, 0, 0});
+        for (int k = 0; k < 5; ++k) {
+            f.joints[static_cast<int>(Joint::IndexMetacarpal) + k] = f.joints[static_cast<int>(Joint::MiddleMetacarpal) + k];
+            f.joints[static_cast<int>(Joint::IndexMetacarpal) + k].pose.position =
+                f.joints[static_cast<int>(Joint::MiddleMetacarpal) + k].pose.position + side;
+        }
+        f.joints[static_cast<int>(Joint::ThumbTip)].pose.position = f.pos(Joint::IndexIntermediate) + rotate(q, {0, -0.02f, 0});
+        return f;
+    };
     HandState none;
     none.side = Side::Left;
     HandControls hc;
+    int t = 0;
+    auto step = [&](const HandState& rh, bool pinching) {
+        HandFrame l = frame(none, false), r = frame(rh, pinching);
+        hc.apply(l, r, true, head, int64_t(t) * ms);
+        t += 33;
+        return r;
+    };
 
-    // Raised: the pointer is the gaze; nothing else gets through.
-    HandFrame l = frame(none, false), r = frame(up, false);
-    hc.apply(l, r, true, head, 0);
-    CHECK(hc.pointer() && r.buttons == 0 && r.gestures == 0 && r.grip == 0 && r.pinch[1] == 0);
+    // Pointer off: nothing gets through, a pinch doesn't click, the laser points at the floor.
+    HandFrame r = step(flat, false);
+    CHECK(!hc.pointer() && r.buttons == 0 && r.gestures == 0 && r.grip == 0 && r.pinch[1] == 0);
+    CHECK(rotate(r.aim.orientation, {0, 0, -1}).y < -0.99f);
+    for (int k = 0; k < 6; ++k) step(pinch, true);
+    r = step(flat, false);
+    CHECK(r.buttons == 0);
+    // The gun, held: pointer on, from the eyes where you look.
+    for (int k = 0; k < 15; ++k) step(gunh, false);
+    CHECK(hc.pointer());
+    r = step(flat, false);
     CHECK_NEAR(rotate(r.aim.orientation, {0, 0, -1}).z, -1.0f, 1e-4f);
-    // Lowered: no pointer, and a pinch doesn't click (typing).
-    l = frame(none, false), r = frame(down, true);
-    hc.apply(l, r, true, head, 33 * ms);
-    CHECK(!hc.pointer() && r.buttons == 0);
-    CHECK(rotate(r.aim.orientation, {0, 0, -1}).y < -0.99f);  // at the floor
-    // Raised and pinching: a click, held; turning the hand turns the pointer, moving it doesn't.
-    l = frame(none, false), r = frame(up, true);
-    hc.apply(l, r, true, head, 66 * ms);
-    CHECK((r.buttons & wire::kIndexPinch) && r.pinch[0] == 1.0f);
+    CHECK(length(r.aim.position) < 1e-4f);
+    // A short pinch: one click, when let go.
+    int clicked = 0;
+    for (int k = 0; k < 6; ++k) clicked += (step(pinch, true).buttons & wire::kIndexPinch) != 0;
+    CHECK(clicked == 0);
+    for (int k = 0; k < 6; ++k) clicked += (step(flat, false).buttons & wire::kIndexPinch) != 0;
+    CHECK(clicked >= 3 && clicked <= 4);
+    // A long pinch: no click.
+    clicked = 0;
+    for (int k = 0; k < 35; ++k) clicked += (step(pinch, true).buttons & wire::kIndexPinch) != 0;
+    for (int k = 0; k < 6; ++k) clicked += (step(flat, false).buttons & wire::kIndexPinch) != 0;
+    CHECK(clicked == 0);
+    // The fist: held, the button stays down; its turn and movement are added to where you look.
+    for (int k = 0; k < 7; ++k) r = step(make_fist(here, {}), false);
+    CHECK((r.buttons & wire::kIndexPinch) && hc.holding());
     const float turn = 0.35f;  // ~20 degrees about +Y
-    HandState turned = make_synthetic_hand(Side::Right, {{0.15f, -0.5f, -0.2f}, {std::cos(turn / 2), 0, std::sin(turn / 2), 0}}, {0, 0}, 0);
-    l = frame(none, false), r = frame(turned, true);
-    hc.apply(l, r, true, head, 100 * ms);  // lowered while held: still held
+    r = step(make_fist(here + Vec3{0, 0, 0.1f}, {std::cos(turn / 2), 0, std::sin(turn / 2), 0}), false);
     CHECK(r.buttons & wire::kIndexPinch);
     const Vec3 dir = rotate(r.aim.orientation, {0, 0, -1});
-    CHECK_NEAR(dir.x, -std::sin(turn), 0.01f);
-    CHECK_NEAR(dir.y, 0.0f, 0.01f);
-    l = frame(none, false), r = frame(turned, false);
-    hc.apply(l, r, true, head, 133 * ms);
-    CHECK(r.buttons == 0 && !hc.pointer());
+    CHECK_NEAR(dir.x, -std::sin(turn), 0.02f);
+    CHECK(r.aim.position.z > 0.05f);  // the fist came 10 cm nearer (its palm turned too, so not exactly 10)
+    r = step(flat, false);
+    CHECK(r.buttons == 0 && !hc.holding());
+    // The gun again: pointer off.
+    for (int k = 0; k < 15; ++k) step(gunh, false);
+    CHECK(!hc.pointer());
+    HandFrame l;
 
     // The left OK sign held: passthrough once, on the left hand's packet.
     HandState ok = make_synthetic_hand(Side::Left, {{-0.15f, -0.5f, -0.3f}, {}}, {1, 0}, 0);
     int fired = 0, held = 0;
-    for (int t = 200; t < 1500; t += 33) {
+    for (t = 20000; t < 21300; t += 33) {
         l = frame(ok, true), r = frame(none, false);
         r.hand.side = Side::Right;
         hc.apply(l, r, true, head, t * ms);
@@ -338,16 +373,16 @@ static void test_hand_controls() {
     HandState pl = make_synthetic_hand(Side::Left, {{-0.15f, -0.1f, -0.4f}, palms}, {0, 0}, 0);
     HandState pr = make_synthetic_hand(Side::Right, {{0.15f, -0.1f, -0.4f}, palms}, {0, 0}, 0);
     int recenter_from = -1;
-    for (int t = 2000; t < 3000; t += 33) {
+    for (t = 22000; t < 23000; t += 33) {
         l = frame(pl, false), r = frame(pr, false);
         hc.apply(l, r, true, head, t * ms);
         if ((r.gestures & wire::kRecenterHeld) && recenter_from < 0) recenter_from = t;
     }
-    CHECK(recenter_from >= 2290 && recenter_from <= 2340);
+    CHECK(recenter_from >= 22290 && recenter_from <= 22340);
     // Backs of the hands towards you: nothing.
     HandState bl = make_synthetic_hand(Side::Left, {{-0.15f, -0.1f, -0.4f}, {std::cos(0.785f), std::sin(0.785f), 0, 0}}, {0, 0}, 0);
     HandState br = make_synthetic_hand(Side::Right, {{0.15f, -0.1f, -0.4f}, {std::cos(0.785f), std::sin(0.785f), 0, 0}}, {0, 0}, 0);
-    for (int t = 4000; t < 5000; t += 33) {
+    for (t = 24000; t < 25000; t += 33) {
         l = frame(bl, false), r = frame(br, false);
         hc.apply(l, r, true, head, t * ms);
         CHECK(!(r.gestures & wire::kRecenterHeld));
@@ -356,7 +391,7 @@ static void test_hand_controls() {
     HandControlSettings off;
     off.enabled = false;
     HandControls ume(off);
-    l = frame(none, false), r = frame(up, true);
+    l = frame(none, false), r = frame(flat, true);
     ume.apply(l, r, true, head, 0);
     CHECK((r.buttons & wire::kMiddlePinch) && r.gestures == wire::kThumbTap);
 }
