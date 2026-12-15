@@ -1470,6 +1470,23 @@ public:
     void EnterStandby() override {}
     void LeaveStandby() override {}
 
+    // The headset's own side button, pressed for FrameHands' gestures (the gun: SteamVR's head pointer; a pinch or a
+    // fist: its click), on the headset device itself, so SteamVR treats it as the real button. Our own component on
+    // the headset's property container: created once, the first time it's needed.
+    void press_head_button(bool down) {
+        if (!head_button_tried_ && (down || std::chrono::steady_clock::now() - started_ > std::chrono::seconds(5))) {
+            head_button_tried_ = true;
+            auto c = vr::VRProperties()->TrackedDeviceToPropertyContainer(vr::k_unTrackedDeviceIndex_Hmd);
+            vr::EVRInputError e = vr::VRDriverInput()->CreateBooleanComponent(c, "/input/system/click", &head_button_);
+            log("headset side button for gestures: %s (%d)", e == vr::VRInputError_None ? "ready" : "refused", int(e));
+            if (e != vr::VRInputError_None) head_button_ = vr::k_ulInvalidInputComponentHandle;
+        }
+        if (head_button_ == vr::k_ulInvalidInputComponentHandle || down == head_button_down_) return;
+        head_button_down_ = down;
+        vr::VRDriverInput()->UpdateBooleanComponent(head_button_, down, 0);
+        log("headset side button %s (gesture)", down ? "DOWN" : "up");
+    }
+
     void RunFrame() override {
         if (!running_) return;
         auto now = std::chrono::steady_clock::now();
@@ -1519,6 +1536,9 @@ public:
             if (have_ahead) ahead = inbox_.ahead;
             backlog.swap(inbox_.backlog);
         }
+        if (on_frame_) press_head_button(fresh &&
+                          ((pkt.hands[1].flags & wire::kHeadButton) ||
+                           ((pkt.hands[1].flags & wire::kHeadButtonDash) && (st_known_ ? st_dash_ : ev_dash_))));
         // How old is this hand data? Its timestamp is the camera exposure (Frame's CLOCK_MONOTONIC). On the Frame
         // that's our clock too; on the PC it isn't, so use the time since it arrived plus the Frame's
         // camera-to-packet time (fht-trackerd logs it; assumed_frame_latency_ms).
@@ -2491,6 +2511,8 @@ private:
     bool controllers_with_hands_ = true, yielding_[2] = {false, false}, own_held_[2] = {false, false};
     bool no_data_ = false, streaming_controllers_first_ = true;
     bool ev_dash_ = true, st_known_ = false, st_dash_ = false;
+    vr::VRInputComponentHandle_t head_button_ = vr::k_ulInvalidInputComponentHandle;
+    bool head_button_tried_ = false, head_button_down_ = false;
     bool st_drawing_ = false;  // the Frame's framehands-handview draws hands now (passed on to a PC, which then hides its own)
     int stream_state_[2] = {0, 0};
     int no_data_release_ms_ = 3000, handover_settle_ms_ = 500, stream_start_ms_ = 5000;

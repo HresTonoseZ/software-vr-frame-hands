@@ -315,44 +315,53 @@ static void test_hand_controls() {
         return r;
     };
 
-    // Pointer off: nothing gets through, a pinch doesn't click, the laser points at the floor.
+    // Nothing gets through by itself; the laser points at the floor.
     HandFrame r = step(flat, false);
     CHECK(!hc.pointer() && r.buttons == 0 && r.gestures == 0 && r.grip == 0 && r.pinch[1] == 0);
+    CHECK(!hc.head_button() && !hc.head_button_dash());
     CHECK(rotate(r.aim.orientation, {0, 0, -1}).y < -0.99f);
-    for (int k = 0; k < 6; ++k) step(pinch, true);
-    r = step(flat, false);
-    CHECK(r.buttons == 0);
-    // The gun, held: pointer on, from the eyes where you look.
-    for (int k = 0; k < 15; ++k) step(gunh, false);
-    CHECK(hc.pointer());
-    r = step(flat, false);
-    CHECK_NEAR(rotate(r.aim.orientation, {0, 0, -1}).z, -1.0f, 1e-4f);
-    CHECK(length(r.aim.position) < 1e-4f);
-    // A short pinch: one click, when let go.
+    // The gun, held: the head pointer on, by a press of the side button.
+    int pressed = 0;
+    for (int k = 0; k < 20; ++k) { step(gunh, false); pressed += hc.head_button(); }
+    CHECK(hc.pointer() && pressed >= 4 && pressed <= 6);
+    step(flat, false);
+    // A short pinch: one click (the side button, only with the dashboard open), when let go.
     int clicked = 0;
-    for (int k = 0; k < 6; ++k) clicked += (step(pinch, true).buttons & wire::kIndexPinch) != 0;
+    for (int k = 0; k < 6; ++k) { step(pinch, true); clicked += hc.head_button_dash(); }
     CHECK(clicked == 0);
-    for (int k = 0; k < 6; ++k) clicked += (step(flat, false).buttons & wire::kIndexPinch) != 0;
+    for (int k = 0; k < 6; ++k) { r = step(flat, false); clicked += hc.head_button_dash(); CHECK(!hc.head_button() && r.buttons == 0); }
     CHECK(clicked >= 3 && clicked <= 4);
     // A long pinch: no click.
     clicked = 0;
-    for (int k = 0; k < 35; ++k) clicked += (step(pinch, true).buttons & wire::kIndexPinch) != 0;
-    for (int k = 0; k < 6; ++k) clicked += (step(flat, false).buttons & wire::kIndexPinch) != 0;
+    for (int k = 0; k < 35; ++k) { step(pinch, true); clicked += hc.head_button_dash(); }
+    for (int k = 0; k < 6; ++k) { step(flat, false); clicked += hc.head_button_dash(); }
     CHECK(clicked == 0);
-    // The fist: held, the button stays down; its turn and movement are added to where you look.
-    for (int k = 0; k < 7; ++k) r = step(make_fist(here, {}), false);
-    CHECK((r.buttons & wire::kIndexPinch) && hc.holding());
-    const float turn = 0.35f;  // ~20 degrees about +Y
-    r = step(make_fist(here + Vec3{0, 0, 0.1f}, {std::cos(turn / 2), 0, std::sin(turn / 2), 0}), false);
-    CHECK(r.buttons & wire::kIndexPinch);
-    const Vec3 dir = rotate(r.aim.orientation, {0, 0, -1});
-    CHECK_NEAR(dir.x, -std::sin(turn), 0.02f);
-    CHECK(r.aim.position.z > 0.05f);  // the fist came 10 cm nearer (its palm turned too, so not exactly 10)
-    r = step(flat, false);
-    CHECK(r.buttons == 0 && !hc.holding());
-    // The gun again: pointer off.
-    for (int k = 0; k < 15; ++k) step(gunh, false);
-    CHECK(!hc.pointer());
+    // The fist: the side button held while it lasts.
+    for (int k = 0; k < 7; ++k) step(make_fist(here, {}), false);
+    CHECK(hc.holding() && hc.head_button_dash());
+    for (int k = 0; k < 30; ++k) step(make_fist(here + Vec3{0, 0, 0.1f}, {}), false);
+    CHECK(hc.head_button_dash());
+    step(flat, false);
+    CHECK(!hc.holding() && !hc.head_button_dash());
+    // The gun again: off, the laser handed back to the right hand (a press of its pinch), no side button.
+    int back = 0;
+    pressed = 0;
+    for (int k = 0; k < 20; ++k) { r = step(gunh, false); back += (r.buttons & wire::kIndexPinch) != 0; pressed += hc.head_button(); }
+    CHECK(!hc.pointer() && back >= 4 && back <= 6 && pressed == 0);
+    // The left fist, held: the dashboard (the left system button), once.
+    auto left_fist = [&]() {
+        HandState f = make_fist(here, {});
+        f.side = Side::Left;
+        return f;
+    };
+    int sys = 0;
+    for (int k = 0; k < 40; ++k) {
+        HandFrame lf = frame(left_fist(), false), rf = frame(flat, false);
+        hc.apply(lf, rf, true, head, int64_t(t) * ms);
+        t += 33;
+        sys += (lf.buttons & wire::kSystem) != 0;
+    }
+    CHECK(sys >= 4 && sys <= 6);
     HandFrame l;
 
     // The left OK sign held: passthrough once, on the left hand's packet.

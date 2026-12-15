@@ -14,6 +14,7 @@ HandControlSettings HandControlSettings::from(const Config& c) {
     s.click_ms = c.get_int("pinch_click_ms", s.click_ms);
     s.pinch_max_ms = c.get_int("pinch_click_max_ms", s.pinch_max_ms);
     s.fist_hold_ms = c.get_int("fist_hold_ms", s.fist_hold_ms);
+    s.left_fist_hold_ms = c.get_int("left_fist_hold_ms", s.left_fist_hold_ms);
     s.ok_hold_ms = c.get_int("ok_passthrough_hold_ms", s.ok_hold_ms);
     s.recenter_hold_ms = c.get_int("palms_recenter_hold_ms", s.recenter_hold_ms);
     s.palm_angle_deg = static_cast<float>(c.get_double("palms_recenter_angle_deg", s.palm_angle_deg));
@@ -33,15 +34,16 @@ bool HandControls::gun(const HandState& h) const {
            DashboardGesture::openness(h) < (gun_ ? 0.4f : 0.3f) && thumb_out_m(h) > (gun_ ? 0.045f : 0.055f);
 }
 
-bool HandControls::fist(const HandState& h) const {
-    return h.tracked && finger_straightness(h, 1) < (fist_ ? 0.8f : 0.7f) &&
-           DashboardGesture::openness(h) < (fist_ ? 0.45f : 0.3f) && thumb_out_m(h) < (fist_ ? 0.06f : 0.05f);
+bool HandControls::fist(const HandState& h, bool held) const {
+    return h.tracked && finger_straightness(h, 1) < (held ? 0.8f : 0.7f) &&
+           DashboardGesture::openness(h) < (held ? 0.45f : 0.3f) && thumb_out_m(h) < (held ? 0.06f : 0.05f);
 }
 
 void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose& room_head, int64_t t) {
     notes.clear();
+    head_button_ = head_button_dash_ = false;
     if (!s_.enabled) {
-        pointer_ = grab_ = false;
+        head_mode_ = grab_ = false;
         return;
     }
     const bool right_pinch = r.hand.tracked && (r.buttons & wire::kIndexPinch) != 0;
@@ -53,72 +55,80 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
     }
     const Pose head = room_valid ? room_head : Pose{};
     const HandState& rh = r.hand;
+    auto ms = [](int v) { return int64_t(v) * 1000000; };
 
-    // The gun (right hand: fist, index and thumb out), held: the pointer on or off.
+    // The gun (right hand: fist, index and thumb out), held: SteamVR's head pointer on (the side button, as the
+    // button itself does it) or off (the laser handed to the right hand: a press of its pinch, which SteamVR's
+    // compositor takes as "switch the laser here"; that laser points at the floor, so nothing shows).
     {
         const bool g = gun(rh);
         if (g && !gun_) gun_from_ = t;
         if (!g) gun_spent_ = false;
         gun_ = g;
-        if (g && !gun_spent_ && t - gun_from_ >= int64_t(s_.gun_hold_ms) * 1000000) {
+        if (g && !gun_spent_ && t - gun_from_ >= ms(s_.gun_hold_ms)) {
             gun_spent_ = true;
-            pointer_on_ = !pointer_on_;
-            notes.push_back(pointer_on_ ? "pointer on (gun)" : "pointer off (gun)");
+            head_mode_ = !head_mode_;
+            if (head_mode_) head_until_ = t + ms(150);
+            else laser_back_until_ = t + ms(150);
+            notes.push_back(head_mode_ ? "head pointer on (gun): side button" : "head pointer off (gun): laser to the right hand");
         }
     }
-    pointer_ = pointer_on_ && rh.tracked;
+    if (t < head_until_) head_button_ = true;
 
-    // The fist (thumb over the curled fingers), held a moment while the pointer is on: the button held, with the
-    // hand's turn and movement since (where it points still follows your head).
-    const Pose palm = head * rh.joints[static_cast<int>(Joint::Palm)].pose;  // room
+    // The fist (thumb over the curled fingers), held a moment: the side button held down (a drag where you look).
     {
-        const bool f = pointer_ && fist(rh);
+        const bool f = fist(rh, fist_);
         if (f && !fist_) fist_from_ = t;
         fist_ = f;
         const bool was = grab_;
-        grab_ = f && (grab_ || t - fist_from_ >= int64_t(s_.fist_hold_ms) * 1000000);
-        if (grab_ && !was) {
-            grab_palm_ = palm;
-            notes.push_back("hold (fist)");
-        }
+        grab_ = f && (grab_ || t - fist_from_ >= ms(s_.fist_hold_ms));
+        if (grab_ && !was) notes.push_back("hold (fist): side button down");
+        if (grab_) head_button_dash_ = true;
     }
 
-    // The pinch: a click on letting go (a short pinch, not part of a fist), where the pointer is.
+    // The pinch: a click on letting go (a short pinch, not part of a fist or the gun): a press of the side button.
     {
         if (right_pinch && !pinching_) {
             pinching_ = true;
             pinch_from_ = t;
-            pinch_spoilt_ = !pointer_ || fist_ || gun_;
+            pinch_spoilt_ = fist_ || gun_;
         }
-        if (pinching_) pinch_spoilt_ = pinch_spoilt_ || fist_ || grab_ || !pointer_;
+        if (pinching_) pinch_spoilt_ = pinch_spoilt_ || fist_ || grab_;
         if (!right_pinch && pinching_) {
             pinching_ = false;
-            if (!pinch_spoilt_ && t - pinch_from_ <= int64_t(s_.pinch_max_ms) * 1000000) {
-                click_until_ = t + int64_t(s_.click_ms) * 1000000;
-                notes.push_back("click (right pinch)");
+            if (!pinch_spoilt_ && t - pinch_from_ <= ms(s_.pinch_max_ms)) {
+                click_until_ = t + ms(s_.click_ms);
+                notes.push_back("click (right pinch): side button");
             }
+        }
+        if (t < click_until_) head_button_dash_ = true;
+    }
+
+    // The right hand's own laser points at the floor from the wrist, so it lands on nothing.
+    if (rh.tracked) {
+        const float h = std::sqrt(0.5f);
+        Pose aim;
+        aim.position = transform(head, rh.pos(Joint::Wrist));
+        aim.orientation = Quat{h, -h, 0, 0};
+        r.aim = inverse(head) * aim;
+        if (t < laser_back_until_) {
+            r.buttons |= wire::kIndexPinch;
+            r.pinch[0] = 1.0f;
         }
     }
 
-    if (rh.tracked) {
-        Pose aim;  // in the room (or the head)
-        if (grab_) {
-            // From your eyes where you look, plus the fist's turn and movement since it closed.
-            aim.orientation = palm.orientation * conjugate(grab_palm_.orientation) * head.orientation;
-            aim.position = head.position + (palm.position - grab_palm_.position);
-        } else if (pointer_) {
-            aim = head;
-        } else {
-            // No pointer: the laser points at the floor from the wrist, so it lands on nothing.
-            const float h = std::sqrt(0.5f);
-            aim.position = transform(head, rh.pos(Joint::Wrist));
-            aim.orientation = Quat{h, -h, 0, 0};
+    // The left fist, held: the dashboard (the left hand's system button, as the controller's Steam button).
+    {
+        const bool f = fist(l.hand, lfist_);
+        if (f && !lfist_) lfist_from_ = t;
+        if (!f) lfist_spent_ = false;
+        lfist_ = f;
+        if (f && !lfist_spent_ && t - lfist_from_ >= ms(s_.left_fist_hold_ms)) {
+            lfist_spent_ = true;
+            system_until_ = t + ms(150);
+            notes.push_back("dashboard (left fist)");
         }
-        r.aim = inverse(head) * aim;
-    }
-    if (grab_ || (t < click_until_ && rh.tracked)) {
-        r.buttons |= wire::kIndexPinch;
-        r.pinch[0] = 1.0f;
+        if (t < system_until_ && l.hand.tracked) l.buttons |= wire::kSystem;
     }
 
     // The left hand's OK sign: thumb on index, middle, ring and little straight. Held: passthrough, once.

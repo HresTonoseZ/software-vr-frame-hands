@@ -555,7 +555,7 @@ void Panel::draw_sidebar(float width, float height) {
 
 void Panel::page_home() {
   page_title("Home", "Hand tracking for the Steam Frame: your hands in SteamVR and in games. A gun with the right hand "
-                     "turns the pointer on, a pinch clicks (Gestures).");
+                     "turns the head pointer on, a pinch clicks, a left fist opens Steam (Gestures).");
   if (switch_row("Start with the headset",
                  "This window opens when SteamVR starts. Tracking runs while the window is open; closing it "
                  "stops tracking until the next start.",
@@ -672,17 +672,20 @@ void Panel::page_gestures() {
     toast(gestures_on_ ? "Gestures on" : "Gestures off");
   }
   ImGui::Dummy(ImVec2(1, 12));
-  gesture_card(fht::gun_shape(), "Pointer on / off",
+  gesture_card(fht::gun_shape(), "Head pointer on / off",
                "Right hand: a gun (index and thumb out, the other fingers curled), held for a moment.",
-               "A dot shows where the headset looks, as SteamVR's own pointer does; you aim with your head. The gun "
+               "Turns on SteamVR's own head pointer, as the headset's side button does: a dot where you look. The gun "
                "again turns it off.");
   gesture_card(fht::pinch_shape(), "Click",
-               "Right hand: pinch (thumb on index) and let go, while the dot shows.",
-               "A click where the dot is. Only a click: holding the pinch holds nothing.");
+               "Right hand: pinch (thumb on index) and let go.",
+               "A click where the dot is, as a press of the side button. Only a click: holding the pinch holds nothing. "
+               "Works while the dashboard (or the Steam menu) is open.");
   gesture_card(fht::fist_shape(), "Hold and drag",
-               "Right hand: a fist (thumb over the fingers), while the dot shows.",
-               "The button stays held while you keep the fist. You still aim with your head; turning the fist and "
-               "moving it nearer or further are passed on too, as a controller's would be.");
+               "Right hand: a fist (thumb over the fingers).",
+               "Holds the side button down while you keep the fist: drag where you look.");
+  gesture_card(fht::fist_shape(), "Steam menu",
+               "Left hand: a fist, held for a moment.",
+               "Opens or closes the dashboard, as the controller's Steam button.");
   gesture_card(fht::ok_shape(), "Passthrough",
                "OK sign with the left hand: thumb on index, the other fingers straight.",
                "Hold it for a moment: passthrough on. Again: off.");

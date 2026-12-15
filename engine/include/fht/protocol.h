@@ -58,6 +58,10 @@ enum PacketFlags : uint32_t {
 enum HandFlags : uint8_t {
     kControllerHeld = 1 << 0,  // a controller is in this hand (seen by the Frame's driver): leave the side to it
     kPcHasController = 1 << 1,  // the PC has a controller for this hand (Steam Link's copy of the Frame's)
+    // The headset's side button (gesture_set = framehands, right hand's packet; the Frame's driver presses it on the
+    // headset itself, so SteamVR's own head pointer comes on and clicks as with the real button):
+    kHeadButton = 1 << 2,       // pressed, whatever is open
+    kHeadButtonDash = 1 << 3,   // pressed, only while the dashboard is open (a pinch's click, a fist's hold)
 };
 
 #pragma pack(push, 1)

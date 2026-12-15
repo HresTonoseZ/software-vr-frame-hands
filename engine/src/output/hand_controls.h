@@ -1,9 +1,10 @@
 // FrameHands' own gestures (gesture_set = framehands, the default), in place of UmeFrame's pinch-everything set:
-//   - the right hand's gun (fist, index and thumb out), held, turns the pointer on or off: a dot where the headset
-//     looks (the right hand's laser comes from your eyes);
-//   - the right hand's pinch, let go, clicks there (only a click);
-//   - the right hand's fist holds the button: where it points still follows your head, and the fist's turn and
-//     movement (nearer, further) since it closed are added, as a controller's would be when dragging;
+//   - the right hand's gun (fist, index and thumb out), held, turns SteamVR's head pointer on or off: on presses the
+//     headset's side button (as the button itself does: the dot where you look); off hands the laser to the right
+//     hand, which points at the floor;
+//   - the right hand's pinch, let go, clicks there (a press of the side button; only a click);
+//   - the right hand's fist holds the side button down (drag where you look);
+//   - the left hand's fist opens or closes the dashboard (the controller's Steam button);
 //   - the left hand's OK sign (thumb on index, the other fingers straight) toggles passthrough;
 //   - both open hands with the palms towards you, held, recenter (SteamVR's recenter long press);
 //   - (the triangle puts tracking to sleep: SleepGesture, in the tracker.)
@@ -23,6 +24,7 @@ struct HandControlSettings {
     int click_ms = 100;           // a pinch's click lasts this long
     int pinch_max_ms = 800;       // a pinch held longer isn't a click
     int fist_hold_ms = 150;       // the fist held this long holds the button
+    int left_fist_hold_ms = 400;  // the left fist held this long opens or closes the dashboard
     int ok_hold_ms = 400;         // the OK sign held this long toggles passthrough
     float ok_touch_m = 0.025f, ok_apart_m = 0.040f;  // thumb to index tip: the OK sign starts / ends
     int recenter_hold_ms = 300;   // both palms held this long press recenter (SteamVR then wants 1 s more)
@@ -39,22 +41,27 @@ public:
     // head-relative). t: camera time.
     void apply(HandFrame& left, HandFrame& right, bool room_valid, const Pose& room_head, int64_t t);
 
-    bool pointer() const { return pointer_; }   // the pointer is on and the right hand tracked
-    bool holding() const { return grab_; }      // the fist holds the button
+    bool pointer() const { return head_mode_; }  // the head pointer is on (as far as we know)
+    bool holding() const { return grab_; }       // the fist holds the button
+    // Press the headset's side button now (wire::kHeadButton), or only if the dashboard is open (kHeadButtonDash).
+    bool head_button() const { return head_button_; }
+    bool head_button_dash() const { return head_button_dash_; }
     std::vector<const char*> notes;              // what started this frame, for the tracker's log
 
 private:
     bool gun(const HandState& h) const;
-    bool fist(const HandState& h) const;
+    bool fist(const HandState& h, bool held) const;
     HandControlSettings s_;
-    bool pointer_on_ = false, pointer_ = false;
+    bool head_mode_ = false, head_button_ = false, head_button_dash_ = false;
+    int64_t head_until_ = 0, laser_back_until_ = 0;
     bool gun_ = false, gun_spent_ = false;
     int64_t gun_from_ = 0;
     bool fist_ = false, grab_ = false;
     int64_t fist_from_ = 0;
-    Pose grab_palm_{};                // the fist when it closed (room)
     bool pinching_ = false, pinch_spoilt_ = false;
     int64_t pinch_from_ = 0, click_until_ = 0;
+    bool lfist_ = false, lfist_spent_ = false;
+    int64_t lfist_from_ = 0, system_until_ = 0;
     bool ok_ = false, ok_spent_ = false;
     int64_t ok_from_ = 0, passthrough_until_ = 0;
     int64_t palms_from_ = 0;
