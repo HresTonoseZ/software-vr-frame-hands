@@ -12,13 +12,16 @@ Hand tracking for the **Steam Frame**.
 FrameHands tracks your hands with the Steam Frame's own cameras and gives them to SteamVR: hands in the dashboard
 and in games, and a laser to point. The tracking is taken from
 [UmeFrame](https://github.com/Minty245/UmeFrame) and tracks exactly as UmeFrame does; FrameHands packages it like
-FrameAwake and FrameFX. **Gestures are off for now** (`gestures = 0` in `driver.txt`): no pinch, fist or hand
-gesture clicks anything; they will come back reworked.
+FrameAwake and FrameFX. The gestures are FrameHands' own (below, and the window's **Gestures** page).
 
 - A Steam-style window with large controls and controller haptics. Open it from the **+** menu.
 - **Hands**: pick the hand you see in the dashboard: bones, a ghost hand, a solid hand or Valve's slim glove.
 - **Hand tracking** on and off with one switch. Tracking runs while the window is open; closing it
   stops tracking. **Start with the headset**: the window opens when SteamVR starts.
+- **Gestures** (`gesture_set = framehands`): raise a hand and a dot shows where the headset looks; pinch with the
+  right hand to click there, keep pinching to hold the button (turning the pinching hand moves the dot); the left
+  hand's OK sign toggles passthrough; both open hands with the palms towards you, held, recenter. Nothing else
+  clicks. `framehands gestures off` (or the Gestures page) leaves only the hands.
 - **Sleep** to keep the headset cool while you don't need hands (typing at a PC, say): make a triangle with both
   hands, thumb tip to thumb tip and index tip to index tip, other fingers straight, and hold it for a second. The
   hands go away and the hand model runs only a few times a second; the same triangle brings them back
@@ -132,6 +135,7 @@ framehands enable | disable | toggle [--restart-steamvr]
 framehands autostart on | off        # open the window (and so tracking) when SteamVR starts
 framehands restart-steamvr           # loads / unloads the camera tap and the driver
 framehands hands ghost               # the hand you see: off | capsules | ghost | solid | glove
+framehands gestures on | off         # gestures in SteamVR; gestures sleep on | off: the sleep triangle
 framehands restart                   # restart the tracker
 framehands models build              # build UmeTrack's models on the headset
 framehands apply | release           # start tracking / stop it (the window does this)

@@ -430,51 +430,15 @@ bool set_tracker_setting(const std::string& key, const std::string& value, std::
 
 SleepGestureInfo sleep_gesture_info() {
   SleepGestureInfo g;
-  const std::string on = tracker_setting("sleep_gesture", "1");
-  g.enabled = !(on == "0" || on == "false" || on == "off" || on == "no");
-  std::string text;
-  if (read_text_file(fht::sleep_gesture_file(), text)) g.shape = fht::gesture_from_text(text);
-  g.recorded = g.shape.hands != 0;
-  if (!g.recorded) g.shape = fht::triangle_shape();
+  auto on = [](const std::string& v) { return !(v == "0" || v == "false" || v == "off" || v == "no"); };
+  g.enabled = on(tracker_setting("sleep_gesture", "1"));
+  g.gesture_set = tracker_setting("gesture_set", "framehands");
+  g.gestures_on = on(driver_setting("gestures", "1"));
   std::string state;
-  g.asleep = tracker_running() && read_text_file(fht::sleep_state_file(), state) && state.rfind("asleep", 0) == 0;
+  g.asleep = tracker_running() && read_text_file(runtime_file("framehands-tracker.sleep"), state) &&
+             state.rfind("asleep", 0) == 0;
   return g;
 }
-
-bool request_gesture_recording(int hands, std::string* err) {
-  if (!tracker_running()) {
-    if (err) *err = "hand tracking isn't running: turn it on first";
-    return false;
-  }
-  std::remove(fht::sleep_gesture_new_file().c_str());
-  write_text_file_atomic(fht::gesture_progress_file(), "state = starting\n");
-  if (!write_text_file_atomic(fht::gesture_request_file(), hands == 2 ? "record 2\n" : "record 1\n")) {
-    if (err) *err = "cannot write " + fht::gesture_request_file();
-    return false;
-  }
-  return true;
-}
-
-void cancel_gesture_recording() {
-  write_text_file_atomic(fht::gesture_request_file(), "cancel\n");
-  write_text_file_atomic(fht::gesture_progress_file(), "state = idle\n");
-}
-
-bool save_recorded_gesture(std::string* err) {
-  std::string text;
-  if (!read_text_file(fht::sleep_gesture_new_file(), text) || fht::gesture_from_text(text).hands == 0) {
-    if (err) *err = "no recorded gesture to save: record one first";
-    return false;
-  }
-  make_dirs(fht::gesture_dir());
-  if (std::rename(fht::sleep_gesture_new_file().c_str(), fht::sleep_gesture_file().c_str()) != 0) {
-    if (err) *err = "cannot write " + fht::sleep_gesture_file();
-    return false;
-  }
-  return true;
-}
-
-void reset_gesture() { std::remove(fht::sleep_gesture_file().c_str()); }
 
 // --------------------------------------------------------------- the whole --
 
@@ -561,11 +525,7 @@ Status status() {
 }
 
 json sleep_gesture_json(const SleepGestureInfo& g) {
-  return {{"enabled", g.enabled},
-          {"asleep", g.asleep},
-          {"gesture", g.recorded ? "recorded" : "triangle"},
-          {"hands", g.shape.hands},
-          {"file", fht::sleep_gesture_file()}};
+  return {{"sleep_gesture", g.enabled}, {"asleep", g.asleep}, {"set", g.gesture_set}, {"in_steamvr", g.gestures_on}};
 }
 
 json status_json(const Status& s) {
@@ -580,7 +540,7 @@ json status_json(const Status& s) {
           {"driver", {{"registered", s.driver_registered}, {"loaded", s.driver_loaded}, {"path", driver_dir()}}},
           {"hands", {{"model", s.hand_model}, {"drawn", s.handview_running}, {"choices", kHandModels}}},
           {"models", {{"umetrack", s.umetrack_models}, {"building", s.models_building}, {"folder", umetrack_dir()}}},
-          {"sleep", sleep_gesture_json(sleep_gesture_info())},
+          {"gestures", sleep_gesture_json(sleep_gesture_info())},
           {"pc", s.pc.address.empty() ? json(nullptr)
                                       : json{{"address", s.pc.address}, {"running", s.pc.running},
                                              {"installed", s.pc.installed}, {"update", s.pc.update},

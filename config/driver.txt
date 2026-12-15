@@ -1,11 +1,11 @@
 # FrameHands: SteamVR driver settings (driver_framehands).
 # On the headset: ~/.local/share/framehands/user/driver.txt (kept across updates). Applies live.
 # Format: key = value; lines starting with # are comments.
-# The values are UmeFrame's defaults (except gestures, off for now), so hands track exactly as with UmeFrame.
+# The values are UmeFrame's defaults, so hands track exactly as with UmeFrame.
 
-# Gestures: 0 = off (for now): your hands are tracked and shown, but no pinch, fist or hand gesture reaches SteamVR
-# (no clicks, grip, menu, dashboard, recenter or passthrough). 1 = on, as in UmeFrame. Applies live.
-gestures = 0
+# Gestures: 1 = on: FrameHands' own (see gesture_set in handtracking.conf and the window's Gestures page). 0 = off:
+# your hands are tracked and shown, but nothing reaches SteamVR (no pointer, clicks, recenter or passthrough).
+gestures = 1
 
 enabled = 1
 render_model = {framehands}framehands_hand_invisible

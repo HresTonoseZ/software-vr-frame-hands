@@ -38,9 +38,9 @@ class Panel {
   void page_home();
   void page_hands();
   void page_gestures();
-  void gesture_recorder();  // the "Change gesture" steps on the Gestures page
-  // A gesture drawn as hands (seen from behind, fingers up), in a dark rounded box.
-  void gesture_picture(const fht::GestureShape& g, ImVec2 size, bool live);
+  // One gesture: drawn as hands (seen from behind, fingers up) on the left, what it does on the right.
+  void gesture_card(const fht::GestureShape& g, const char* title, const char* how, const char* what,
+                    const char* chip = nullptr, ImU32 chip_colour = 0);
   void page_developers();
   void page_about();
 
@@ -67,8 +67,6 @@ class Panel {
   void start_model_build();
   void restart_steamvr();
   void set_autostart(bool on);
-  void start_recording(int hands);
-  void read_recording();
   void save_ui();  // remembers the open page
   void start_update();
   void draw_update_progress();
@@ -114,11 +112,6 @@ class Panel {
   double now_s_ = 0;
 
   // Gestures page.
-  fht::GestureShape sleep_shape_;     // the gesture in use (read with the status)
   bool sleep_enabled_ = true;
-  enum class Rec { None, Choose, Recording, Done, Failed } rec_ = Rec::None;
-  int rec_hands_ = 2;
-  double rec_started_s_ = 0, rec_read_s_ = 0;
-  std::string rec_state_;             // "waiting", "only-one", "holding 40", "done", "failed ..."
-  fht::GestureShape rec_shape_;       // what the cameras see now, or the recorded result
+  bool gestures_on_ = true;
 };

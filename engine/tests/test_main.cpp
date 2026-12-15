@@ -12,6 +12,7 @@
 #include "common/cpu_place.h"
 #include "common/synthetic_hand.h"
 #include "gestures/gestures.h"
+#include "output/hand_controls.h"
 #include "gestures/powered_one_euro.h"
 #include "backends/backend.h"
 #include "backends/mediapipe/hand_fusion.h"
@@ -276,64 +277,88 @@ static void test_sleep_gesture() {
     CHECK(fired == 0);
 }
 
-static void test_gesture_shape() {
-    HandState right = make_synthetic_hand(Side::Right, {{0, 0, 0}, {}}, {0, 0}, 0);
-    HandState left = make_synthetic_hand(Side::Left, {{-0.044f, 0, 0}, {}}, {0, 0}, 0);
-    left.joints[static_cast<int>(Joint::ThumbTip)].pose.position = right.pos(Joint::ThumbTip) + Vec3{0.005f, 0, 0};
-    // The measured triangle has thumb on thumb and index on index, and matches the built-in triangle.
-    GestureShape g = measure_gesture(2, left, right);
-    CHECK(g.cross[0][0] == 1 && g.cross[1][1] == 1 && g.cross[2][2] != 1 && g.cross[4][4] == 0);
-    CHECK(gesture_matches(g, left, right));
-    CHECK(triangle_shape().cross[0][0] == 1 && triangle_shape().cross[1][1] == 1);  // drawn; the triangle is matched by SleepGesture::triangle
-    CHECK(too_common(g).empty());
-    // Text and back.
-    GestureShape back = gesture_from_text(gesture_to_text(g));
-    CHECK(back.hands == 2 && back.cross[0][0] == 1 && back.cross[1][1] == 1);
-    CHECK_NEAR(back.hand[1].straight[2], g.hand[1].straight[2], 0.006f);
-    CHECK(gesture_from_text("hands = 2\nleft = 1 1 1\n").hands == 0);
-
-    // One hand: a V (index and middle straight). Either hand matches; a fist or an open hand doesn't.
-    HandState fist = make_synthetic_hand(Side::Right, {{0, 0, 0}, {}}, {0, 1}, 0);
-    HandState v = right;
-    for (int j = static_cast<int>(Joint::RingMetacarpal); j <= static_cast<int>(Joint::LittleTip); ++j)
-        v.joints[j] = fist.joints[j];
-    GestureShape vs = measure_gesture(1, v);
-    CHECK(too_common(vs).empty());
-    HandState none;
-    CHECK(gesture_matches(vs, none, v) && gesture_matches(vs, v, none));
-    CHECK(!gesture_matches(vs, none, fist) && !gesture_matches(vs, right, none));
-    // Everyday shapes are turned down.
-    CHECK(!too_common(measure_gesture(1, right)).empty());  // open hand
-    CHECK(!too_common(measure_gesture(1, make_synthetic_hand(Side::Right, {{0, 0, 0}, {}}, {1, 0}, 0))).empty());  // pinch
-
-    // Recording: waits for the hand, then needs it held still.
-    GestureRecorder rec;
+static void test_hand_controls() {
     const int64_t ms = 1000000;
-    rec.start(1, 0);
-    rec.update(33 * ms, none, none);
-    CHECK(rec.state() == GestureRecorder::State::Waiting);
-    rec.update(66 * ms, v, right);
-    CHECK(rec.state() == GestureRecorder::State::OnlyOne);
-    int t = 100;
-    for (; t < 3000 && rec.active(); t += 33) rec.update(t * ms, none, v);
-    CHECK(rec.state() == GestureRecorder::State::Done && t > 1600 && t < 1800);
-    CHECK(gesture_matches(rec.result(), v, none));
-    CHECK(rec.progress_text().rfind("state = done\n", 0) == 0);
-    // An open hand is recorded but turned down.
-    rec.start(1, 0);
-    for (t = 0; t < 3000 && rec.active(); t += 33) rec.update(t * ms, right, none);
-    CHECK(rec.state() == GestureRecorder::State::Failed && !rec.why().empty());
-    // Nobody shows up: gives up.
-    rec.start(2, 0);
-    for (t = 0; t < 40000 && rec.active(); t += 100) rec.update(t * ms, v, none);
-    CHECK(rec.state() == GestureRecorder::State::Failed);
+    auto frame = [](const HandState& h, bool pinch) {
+        HandFrame f;
+        f.hand = h;
+        f.buttons = pinch ? wire::kIndexPinch | wire::kMiddlePinch | wire::kGrip : wire::kGrip;
+        f.pinch[0] = pinch ? 1.0f : 0.05f;
+        f.gestures = wire::kThumbTap;
+        return f;
+    };
+    const Pose head{};  // the room is the head's frame here
+    HandState up = make_synthetic_hand(Side::Right, {{0.15f, -0.1f, -0.4f}, {}}, {0, 0}, 0);
+    HandState down = make_synthetic_hand(Side::Right, {{0.15f, -0.6f, -0.3f}, {}}, {0, 0}, 0);
+    HandState none;
+    none.side = Side::Left;
+    HandControls hc;
 
-    // The sleep gesture with a recorded one-hand shape.
-    SleepGesture sg;
-    sg.set_shape(vs);
-    int fired = 0;
-    for (t = 0; t <= 1500; t += 33) fired += sg.update(t * ms, none, v);
-    CHECK(fired == 1);
+    // Raised: the pointer is the gaze; nothing else gets through.
+    HandFrame l = frame(none, false), r = frame(up, false);
+    hc.apply(l, r, true, head, 0);
+    CHECK(hc.pointer() && r.buttons == 0 && r.gestures == 0 && r.grip == 0 && r.pinch[1] == 0);
+    CHECK_NEAR(rotate(r.aim.orientation, {0, 0, -1}).z, -1.0f, 1e-4f);
+    // Lowered: no pointer, and a pinch doesn't click (typing).
+    l = frame(none, false), r = frame(down, true);
+    hc.apply(l, r, true, head, 33 * ms);
+    CHECK(!hc.pointer() && r.buttons == 0);
+    CHECK(rotate(r.aim.orientation, {0, 0, -1}).y < -0.99f);  // at the floor
+    // Raised and pinching: a click, held; turning the hand turns the pointer, moving it doesn't.
+    l = frame(none, false), r = frame(up, true);
+    hc.apply(l, r, true, head, 66 * ms);
+    CHECK((r.buttons & wire::kIndexPinch) && r.pinch[0] == 1.0f);
+    const float turn = 0.35f;  // ~20 degrees about +Y
+    HandState turned = make_synthetic_hand(Side::Right, {{0.15f, -0.5f, -0.2f}, {std::cos(turn / 2), 0, std::sin(turn / 2), 0}}, {0, 0}, 0);
+    l = frame(none, false), r = frame(turned, true);
+    hc.apply(l, r, true, head, 100 * ms);  // lowered while held: still held
+    CHECK(r.buttons & wire::kIndexPinch);
+    const Vec3 dir = rotate(r.aim.orientation, {0, 0, -1});
+    CHECK_NEAR(dir.x, -std::sin(turn), 0.01f);
+    CHECK_NEAR(dir.y, 0.0f, 0.01f);
+    l = frame(none, false), r = frame(turned, false);
+    hc.apply(l, r, true, head, 133 * ms);
+    CHECK(r.buttons == 0 && !hc.pointer());
+
+    // The left OK sign held: passthrough once, on the left hand's packet.
+    HandState ok = make_synthetic_hand(Side::Left, {{-0.15f, -0.5f, -0.3f}, {}}, {1, 0}, 0);
+    int fired = 0, held = 0;
+    for (int t = 200; t < 1500; t += 33) {
+        l = frame(ok, true), r = frame(none, false);
+        r.hand.side = Side::Right;
+        hc.apply(l, r, true, head, t * ms);
+        held += (l.buttons & wire::kPassthrough) != 0;
+        for (const char* n : hc.notes) fired += std::string(n).find("passthrough") != std::string::npos;
+        CHECK(!(l.buttons & wire::kIndexPinch));  // the left pinch never clicks
+    }
+    CHECK(fired == 1 && held >= 5 && held <= 8);
+
+    // Both open palms towards the eyes: recenter held, after palms_recenter_hold_ms.
+    const Quat palms = quat_from_basis({-1, 0, 0}, {0, 0, -1}, {0, -1, 0});  // fingers up, back of the hand away
+    HandState pl = make_synthetic_hand(Side::Left, {{-0.15f, -0.1f, -0.4f}, palms}, {0, 0}, 0);
+    HandState pr = make_synthetic_hand(Side::Right, {{0.15f, -0.1f, -0.4f}, palms}, {0, 0}, 0);
+    int recenter_from = -1;
+    for (int t = 2000; t < 3000; t += 33) {
+        l = frame(pl, false), r = frame(pr, false);
+        hc.apply(l, r, true, head, t * ms);
+        if ((r.gestures & wire::kRecenterHeld) && recenter_from < 0) recenter_from = t;
+    }
+    CHECK(recenter_from >= 2290 && recenter_from <= 2340);
+    // Backs of the hands towards you: nothing.
+    HandState bl = make_synthetic_hand(Side::Left, {{-0.15f, -0.1f, -0.4f}, {std::cos(0.785f), std::sin(0.785f), 0, 0}}, {0, 0}, 0);
+    HandState br = make_synthetic_hand(Side::Right, {{0.15f, -0.1f, -0.4f}, {std::cos(0.785f), std::sin(0.785f), 0, 0}}, {0, 0}, 0);
+    for (int t = 4000; t < 5000; t += 33) {
+        l = frame(bl, false), r = frame(br, false);
+        hc.apply(l, r, true, head, t * ms);
+        CHECK(!(r.gestures & wire::kRecenterHeld));
+    }
+    // gesture_set = umeframe: the frames are left as HandProcessor made them.
+    HandControlSettings off;
+    off.enabled = false;
+    HandControls ume(off);
+    l = frame(none, false), r = frame(up, true);
+    ume.apply(l, r, true, head, 0);
+    CHECK((r.buttons & wire::kMiddlePinch) && r.gestures == wire::kThumbTap);
 }
 
 static void test_dashboard() {
@@ -1816,7 +1841,7 @@ int main() {
     test_aim();
     test_dashboard();
     test_sleep_gesture();
-    test_gesture_shape();
+    test_hand_controls();
     test_one_euro();
     test_synthetic_hand();
     test_skeleton();

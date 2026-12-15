@@ -16,9 +16,6 @@
 
 #include <nlohmann/json.hpp>
 
-#include "common/gesture_files.h"
-#include "gestures/gesture_shape.h"
-
 namespace fh {
 
 #ifndef FRAMEHANDS_VERSION
@@ -120,20 +117,15 @@ std::string tracker_conf();
 std::string tracker_setting(const std::string& key, const std::string& def);
 bool set_tracker_setting(const std::string& key, const std::string& value, std::string* err);
 
-// The sleep gesture: the triangle, or one recorded from the cameras (engine/src/common/gesture_files.h).
+// Gestures (engine/src/output/hand_controls.h, the sleep triangle in the tracker).
 struct SleepGestureInfo {
-  bool enabled = true;    // sleep_gesture in handtracking.conf
-  bool recorded = false;  // user/gestures/sleep.txt is in use (else the triangle)
-  bool asleep = false;    // the tracker runs and sleeps now
-  fht::GestureShape shape;  // the gesture in use
+  bool enabled = true;      // sleep_gesture in handtracking.conf
+  bool asleep = false;      // the tracker runs and sleeps now
+  std::string gesture_set;  // gesture_set in handtracking.conf: framehands (the default) or umeframe
+  bool gestures_on = true;  // gestures in driver.txt: they reach SteamVR
 };
 SleepGestureInfo sleep_gesture_info();
 nlohmann::json sleep_gesture_json(const SleepGestureInfo& g);
-// Asks the tracker to record a gesture (1 or 2 hands); it writes its progress for the window.
-bool request_gesture_recording(int hands, std::string* err);
-void cancel_gesture_recording();
-bool save_recorded_gesture(std::string* err);  // the last recording becomes the sleep gesture
-void reset_gesture();                          // back to the triangle
 
 // Makes the headset match `c` and saves it. `run_tracker`: start the tracker
 // now (the window is open, or autostart is on and SteamVR runs); false leaves

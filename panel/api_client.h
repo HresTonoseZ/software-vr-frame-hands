@@ -24,7 +24,7 @@ struct UiStatus {
   std::string hand_model;  // the hand you see
   bool sleep_enabled = true;    // the sleep gesture is on
   bool asleep = false;          // tracking sleeps now
-  bool sleep_recorded = false;  // a recorded gesture (else the triangle)
+  bool gestures_on = true;      // gestures reach SteamVR (driver.txt gestures)
   // The PC the Frame streams to, with FrameHands' PC driver ("" address: none heard from).
   std::string pc_address, pc_running, pc_installed, pc_update, pc_asked;
   std::string json;   // last answer, pretty-printed

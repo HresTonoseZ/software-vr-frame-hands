@@ -80,6 +80,7 @@ if(WIN32)
     ${E}/src/gestures/gestures.cpp
     ${E}/src/gestures/gesture_shape.cpp
     ${E}/src/output/hand_processor.cpp
+    ${E}/src/output/hand_controls.cpp
     ${E}/src/output/packet.cpp
     ${E}/src/output/steamvr_skeleton.cpp)
   target_include_directories(fht_core PUBLIC ${E}/include ${E}/src)
@@ -171,6 +172,7 @@ add_library(fht_core STATIC
   ${E}/src/gestures/gestures.cpp
   ${E}/src/gestures/gesture_shape.cpp
   ${E}/src/output/hand_processor.cpp
+  ${E}/src/output/hand_controls.cpp
   ${E}/src/output/packet.cpp
   ${E}/src/output/steamvr_skeleton.cpp)
 target_include_directories(fht_core PUBLIC ${E}/include ${E}/src)

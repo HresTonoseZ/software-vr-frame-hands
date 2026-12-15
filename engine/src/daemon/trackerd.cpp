@@ -30,7 +30,6 @@
 #include "common/active_model.h"
 #include "common/config.h"
 #include "common/frame_calibration.h"
-#include "common/gesture_files.h"
 #include "common/pacing.h"
 #include "common/cpu_place.h"
 #include "common/cpu_watch.h"
@@ -41,6 +40,7 @@
 #include "daemon/frame_sets.h"
 #include "daemon/head_feed.h"
 #include "daemon/media_topology.h"
+#include "output/hand_controls.h"
 #include "output/hand_processor.h"
 #include "output/packet.h"
 
@@ -51,6 +51,29 @@ namespace {
 
 std::atomic<bool> g_stop{false};
 void on_signal(int) { g_stop = true; }
+
+// With FrameHands' own gestures (gesture_set = framehands, the default; output/hand_controls.h), UmeFrame's other
+// gestures stand down: no dashboard gesture (its armed palm would swallow the right pinch), no thumb taps or swipes,
+// no two-hand pinch for passthrough (the left OK sign does that).
+Config gesture_config(const Config& c) {
+    Config g = c;
+    if (c.get_string("gesture_set", "framehands") != "framehands") return g;
+    g.set("dashboard_gesture", "0");
+    g.set("passthrough_pinch", "0");
+    for (const char* k : {"thumb_tap", "swipe_to_tip", "swipe_to_knuckle", "swipe_forward", "swipe_back"}) g.set(k, "none");
+    return g;
+}
+
+// /run/user/<uid>/<name>, whole or not at all.
+void write_active_file(const char* name, const char* text) {
+    const std::string path = "/run/user/" + std::to_string(static_cast<unsigned>(getuid())) + "/" + name;
+    const std::string tmp = path + ".tmp";
+    if (FILE* f = std::fopen(tmp.c_str(), "w")) {
+        std::fputs(text, f);
+        std::fclose(f);
+        std::rename(tmp.c_str(), path.c_str());
+    }
+}
 
 void log(const char* fmt, ...) {
     char buf[1024];
@@ -379,11 +402,11 @@ int main(int argc, char** argv) {
         // Tracking on the fast cores (tracker_cpus); the model's threads, made when the backend starts, stay with it.
         log("tracking runs on %s", place_tracking_thread(cfg.get_string("tracker_cpus", "auto")).c_str());
         HandProcessor proc[2] = {HandProcessor(Side::Left), HandProcessor(Side::Right)};
-        proc[0].configure(cfg);
-        proc[1].configure(cfg);
+        proc[0].configure(gesture_config(cfg));
+        proc[1].configure(gesture_config(cfg));
         // Both hands' open-palm pinches (the dashboard's pinch) together: passthrough. Sent on the right hand's packet for a moment; the Frame's
         // driver presses the hand's passthrough input (mapped to SteamVR's ToggleRoomView).
-        TwoHandPinch passthrough(TwoHandPinchSettings::from(cfg));
+        TwoHandPinch passthrough(TwoHandPinchSettings::from(gesture_config(cfg)));
         int64_t passthrough_until = 0;
         // Sleep (power): the two-hand triangle (thumb to thumb, index to index) held puts tracking to sleep: the hand model runs on one camera set
         // in sleep_track_every, only to see the triangle again, and no hands are sent. The same gesture wakes it.
@@ -391,33 +414,13 @@ int main(int argc, char** argv) {
         SleepGesture sleep_gesture(sleep_s);
         bool asleep = false;
         uint64_t sleep_sets = 0;
-        // The recorded gesture (user/gestures/sleep.txt) instead of the triangle, reloaded when it changes; and
-        // recording a new one when the window asks (gesture_files.h).
         auto set_sleep_state = [&](bool a) {
             asleep = a;
-            write_small_file(sleep_state_file(), a ? "asleep\n" : "awake\n");
+            write_active_file("framehands-tracker.sleep", a ? "asleep\n" : "awake\n");
         };
         set_sleep_state(false);
-        std::string sleep_shape_text = "-";
-        auto load_sleep_shape = [&] {
-            std::string text;
-            read_small_file(sleep_gesture_file(), text);
-            if (text == sleep_shape_text) return;
-            sleep_shape_text = text;
-            GestureShape g = gesture_from_text(text);
-            sleep_gesture.set_shape(g);
-            if (g.hands)
-                log("sleep: the gesture is your recorded one (%d hand%s, %s)", g.hands, g.hands == 1 ? "" : "s",
-                    sleep_gesture_file().c_str());
-            else
-                log("sleep: the gesture is the triangle (both hands, thumb to thumb, index to index)%s",
-                    text.empty() ? "" : "; the recorded one couldn't be read");
-        };
-        load_sleep_shape();
-        GestureRecorder recorder;
-        auto last_gesture_check = Clock::now();
-        auto last_progress_write = Clock::now();
-        GestureRecorder::State progress_state = GestureRecorder::State::Idle;
+        // FrameHands' own gestures (gesture_set = framehands): the pointer, the right pinch, OK and the palms.
+        HandControls controls(HandControlSettings::from(cfg));
         uint32_t seq = 0;
         auto last_gesture_log = Clock::now();
         // Which head pose goes with a camera frame: the one at the frame's stamp plus head_time_offset_ms. If the
@@ -446,32 +449,12 @@ int main(int argc, char** argv) {
         std::vector<ImagePtr> set;
         std::vector<std::string> set_roles;
         while (!g_stop) {
-            if (Clock::now() - last_gesture_check > std::chrono::milliseconds(200)) {
-                last_gesture_check = Clock::now();
-                std::string req;
-                if (read_small_file(gesture_request_file(), req)) {
-                    std::remove(gesture_request_file().c_str());
-                    if (req.rfind("record", 0) == 0) {
-                        const int n = req.find('2') != std::string::npos ? 2 : 1;
-                        recorder.start(n, 0);
-                        recorder.timeout_ms = 30000;
-                        progress_state = GestureRecorder::State::Idle;  // written on the first frame
-                        if (asleep) set_sleep_state(false);
-                        log("gesture: recording a %d-hand gesture for the window", n);
-                    } else if (req.rfind("cancel", 0) == 0 && recorder.active()) {
-                        recorder.cancel();
-                        write_small_file(gesture_progress_file(), recorder.progress_text());
-                        log("gesture: recording cancelled");
-                    }
-                }
-                static int ticks = 0;
-                if (++ticks % 5 == 0) load_sleep_shape();
-            }
             if (proc_cfg_changed.exchange(false)) {
                 std::lock_guard<std::mutex> l(proc_cfg_m);
-                proc[0].configure(proc_cfg);
-                proc[1].configure(proc_cfg);
-                passthrough.set_settings(TwoHandPinchSettings::from(proc_cfg));
+                proc[0].configure(gesture_config(proc_cfg));
+                proc[1].configure(gesture_config(proc_cfg));
+                passthrough.set_settings(TwoHandPinchSettings::from(gesture_config(proc_cfg)));
+                controls.set_settings(HandControlSettings::from(proc_cfg));
                 sleep_s = SleepSettings::from(proc_cfg);
                 sleep_gesture.set_settings(sleep_s);
                 if (asleep && !sleep_s.enabled) {
@@ -625,27 +608,7 @@ int main(int argc, char** argv) {
             }
             for (int k = 0; k < 2; ++k)
                 if (in.paused & (1 << k)) o.hands[k].tracked = false;  // every backend, even ones that ignore it
-            if (recorder.active() && !in.frames.empty()) {
-                const int64_t t = in.frames[0].timestamp_ns;
-                if (recorder.state() == GestureRecorder::State::Waiting && progress_state == GestureRecorder::State::Idle &&
-                    recorder.percent() == 0)
-                    recorder.start(recorder.hands(), t);  // the clock starts with the first frame
-                recorder.update(t, o.hands[0], o.hands[1]);
-                const auto now = Clock::now();
-                if (recorder.state() != progress_state || now - last_progress_write > std::chrono::milliseconds(100)) {
-                    progress_state = recorder.state();
-                    last_progress_write = now;
-                    if (recorder.state() == GestureRecorder::State::Done) {
-                        mkdir(gesture_dir().c_str(), 0755);
-                        write_small_file(sleep_gesture_new_file(), gesture_to_text(recorder.result()));
-                        log("gesture: recorded:\n%s", gesture_to_text(recorder.result()).c_str());
-                    } else if (recorder.state() == GestureRecorder::State::Failed) {
-                        log("gesture: recording failed: %s", recorder.why().c_str());
-                    }
-                    write_small_file(gesture_progress_file(), recorder.progress_text());
-                }
-            }
-            if (run_backend && !recorder.active() && !in.frames.empty() &&
+            if (run_backend && !in.frames.empty() &&
                 sleep_gesture.update(in.frames[0].timestamp_ns, o.hands[0], o.hands[1])) {
                 set_sleep_state(!asleep);
                 sleep_sets = 1;  // the next run is sleep_track_every sets from now
@@ -732,7 +695,10 @@ int main(int argc, char** argv) {
             }
             proc[0].block_dashboard(passthrough.engaged());  // decided on the last frame: within the 150 ms window,
             proc[1].block_dashboard(passthrough.engaged());  // well before the dashboard's 250 ms hold
-            wire::Packet p = make_packet(proc[0].process(o.hands[0], head), proc[1].process(o.hands[1], head), seq++, ts);
+            HandFrame fl = proc[0].process(o.hands[0], head), fr = proc[1].process(o.hands[1], head);
+            controls.apply(fl, fr, in.head_valid, in.head, ts);
+            for (const char* n : controls.notes) std::fprintf(stderr, "framehands-tracker: input: %s\n", n);
+            wire::Packet p = make_packet(fl, fr, seq++, ts);
             {
                 auto pinching = [&](int k) { return p.hands[k].tracked && proc[k].palm_pinch(); };
                 auto wrist = [&](int k) {
@@ -1252,7 +1218,7 @@ int main(int argc, char** argv) {
     box.cv.notify_all();
     worker.join();
     clear_active_model();
-    std::remove(sleep_state_file().c_str());
+    std::remove(("/run/user/" + std::to_string(static_cast<unsigned>(getuid())) + "/framehands-tracker.sleep").c_str());
     std::remove(pc_state_path().c_str());
     log("stopped");
     return 0;

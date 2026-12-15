@@ -5,7 +5,6 @@
 
 #include "common/config.h"
 #include "fht/hand.h"
-#include "gestures/gesture_shape.h"
 #include "gestures/one_euro.h"
 
 namespace fht {
@@ -192,17 +191,14 @@ struct SleepSettings {
     static SleepSettings from(const Config& c);
 };
 
-// The triangle (both hands, thumb tip to thumb tip and index tip to index tip, the other fingers straight), or the
-// shape the user recorded instead, held toggles sleep. Asleep, the tracker runs the hand model only now and then and sends no hands, so the headset stays
+// The triangle (both hands, thumb tip to thumb tip and index tip to index tip, the other fingers straight), held,
+// toggles sleep. Asleep, the tracker runs the hand model only now and then and sends no hands, so the headset stays
 // cool while the hands are on a keyboard; the same gesture wakes it. A toggle needs the triangle let go first (both
 // hands tracked without it, or a hand gone for a second), so holding it on doesn't flip sleep back and forth.
 class SleepGesture {
 public:
     explicit SleepGesture(SleepSettings s = {}) : s_(s) {}
     void set_settings(SleepSettings s) { s_ = s; }
-    // A recorded shape (user/gestures/sleep.txt) instead of the triangle; hands = 0: the triangle.
-    void set_shape(const GestureShape& g) { shape_ = g; }
-    const GestureShape& shape() const { return shape_; }
     // Both hands of one frame (camera time, joints in one space). Returns true on the frame sleep should toggle.
     bool update(int64_t t_ns, const HandState& left, const HandState& right);
 
@@ -212,7 +208,6 @@ public:
 
 private:
     SleepSettings s_;
-    GestureShape shape_;
     int64_t from_ = 0;       // when the triangle started (0 = not held)
     bool released_ = true;
     int64_t gone_ = 0;       // when a hand went out of tracking (0 = both tracked)

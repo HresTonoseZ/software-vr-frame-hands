@@ -144,10 +144,10 @@ void ApiClient::exec(const std::vector<std::string>& args) {
     status_.pc_installed = pc.value("installed", std::string());
     status_.pc_update = pc.value("update", std::string());
     status_.pc_asked = pc.value("asked", std::string());
-    const nlohmann::json& sl = j.contains("sleep") && j["sleep"].is_object() ? j["sleep"] : none;
-    status_.sleep_enabled = sl.value("enabled", true);
-    status_.asleep = sl.value("asleep", false);
-    status_.sleep_recorded = sl.value("gesture", std::string()) == "recorded";
+    const nlohmann::json& gs = j.contains("gestures") && j["gestures"].is_object() ? j["gestures"] : none;
+    status_.sleep_enabled = gs.value("sleep_gesture", true);
+    status_.asleep = gs.value("asleep", false);
+    status_.gestures_on = gs.value("in_steamvr", true);
     status_.json = j.dump(2);
   }
   gen_.fetch_add(1);
