@@ -554,8 +554,8 @@ void Panel::draw_sidebar(float width, float height) {
 }
 
 void Panel::page_home() {
-  page_title("Home", "Hand tracking for the Steam Frame: your hands in SteamVR and in games. A gun with the right hand "
-                     "turns the head pointer on, a pinch clicks, a left fist opens Steam (Gestures).");
+  page_title("Home", "Hand tracking for the Steam Frame: your hands in SteamVR and in games. A left fist opens Steam, "
+                     "you point by looking and pinch with the right hand to click (Gestures).");
   if (switch_row("Start with the headset",
                  "This window opens when SteamVR starts. Tracking runs while the window is open; closing it "
                  "stops tracking until the next start.",
@@ -672,17 +672,13 @@ void Panel::page_gestures() {
     toast(gestures_on_ ? "Gestures on" : "Gestures off");
   }
   ImGui::Dummy(ImVec2(1, 12));
-  gesture_card(fht::gun_shape(), "Head pointer or hand laser",
-               "Right hand: a gun (index and thumb out, the other fingers curled), held for a moment.",
-               "Switches between SteamVR's own head pointer (a dot where you look, as with the headset's side button; "
-               "the default) and a laser from your right hand.");
   gesture_card(fht::pinch_shape(), "Click",
                "Right hand: pinch (thumb on index) and let go.",
-               "A click where the dot or the laser points. Only a click: holding the pinch holds nothing.");
+               "A click where the dot is (SteamVR's head pointer, a dot where you look, as with the headset's side "
+               "button). Only a click: holding the pinch holds nothing. Works while the Steam menu is open.");
   gesture_card(fht::fist_shape(), "Hold and drag",
                "Right hand: a fist (thumb over the fingers).",
-               "Holds the click while you keep the fist. With the head pointer you drag by looking; with the hand "
-               "laser, by turning the fist and moving it nearer or further.");
+               "Holds the click while you keep the fist: drag by looking.");
   gesture_card(fht::fist_shape(), "Steam menu",
                "Left hand: a fist, held for a moment.",
                "Opens the dashboard (with the head pointer, as the side button does) or closes it, as the "

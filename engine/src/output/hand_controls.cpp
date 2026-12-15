@@ -10,6 +10,7 @@ namespace fht {
 HandControlSettings HandControlSettings::from(const Config& c) {
     HandControlSettings s;
     s.enabled = c.get_string("gesture_set", "framehands") == "framehands";
+    s.gun = c.get_bool("pointer_gun", s.gun);
     s.gun_hold_ms = c.get_int("pointer_gun_hold_ms", s.gun_hold_ms);
     s.click_ms = c.get_int("pinch_click_ms", s.click_ms);
     s.pinch_max_ms = c.get_int("pinch_click_max_ms", s.pinch_max_ms);
@@ -62,7 +63,8 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
     // itself does it) or the right hand's laser (a press of its pinch, which SteamVR's compositor takes as "switch
     // the laser here").
     {
-        const bool g = gun(rh);
+        const bool g = s_.gun && gun(rh);
+        if (!s_.gun) head_mode_ = true;
         if (g && !gun_) gun_from_ = t;
         if (!g) gun_spent_ = false;
         gun_ = g;

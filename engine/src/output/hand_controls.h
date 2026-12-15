@@ -21,7 +21,8 @@ namespace fht {
 
 struct HandControlSettings {
     bool enabled = true;          // gesture_set = framehands
-    int gun_hold_ms = 400;        // the gun held this long turns the pointer on or off
+    bool gun = false;             // pointer_gun: the gun switches head pointer / hand laser (off: the head pointer only)
+    int gun_hold_ms = 400;        // the gun held this long switches
     int click_ms = 100;           // a pinch's click lasts this long
     int pinch_max_ms = 800;       // a pinch held longer isn't a click
     int fist_hold_ms = 150;       // the fist held this long holds the button

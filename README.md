@@ -18,11 +18,11 @@ FrameAwake and FrameFX. The gestures are FrameHands' own (below, and the window'
 - **Hands**: pick the hand you see in the dashboard: bones, a ghost hand, a solid hand or Valve's slim glove.
 - **Hand tracking** on and off with one switch. Tracking runs while the window is open; closing it
   stops tracking. **Start with the headset**: the window opens when SteamVR starts.
-- **Gestures** (`gesture_set = framehands`). Right hand: a gun (index and thumb out) switches between SteamVR's own
-  head pointer (as the headset's side button turns it on; the default) and the hand's laser; a pinch, let go, clicks;
-  a fist holds the click (drag). Left hand: a fist opens and closes the dashboard; the OK sign toggles passthrough.
-  Both open hands with the palms towards you, held, recenter. Nothing else clicks. `framehands gestures off` (or the
-  Gestures page) leaves only the hands.
+- **Gestures** (`gesture_set = framehands`). You point with SteamVR's own head pointer (a dot where you look, as the
+  headset's side button turns it on). Right hand: a pinch, let go, clicks there; a fist holds the click (drag). Left
+  hand: a fist opens and closes the dashboard; the OK sign toggles passthrough. Both open hands with the palms towards
+  you, held, recenter. Nothing else clicks. `framehands gestures off` (or the Gestures page) leaves only the hands.
+  (`pointer_gun = 1`: a gun with the right hand switches to the hand's own laser and back.)
 - **Sleep** to keep the headset cool while you don't need hands (typing at a PC, say): make a triangle with both
   hands, thumb tip to thumb tip and index tip to index tip, other fingers straight, and hold it for a second. The
   hands go away and the hand model runs only a few times a second; the same triangle brings them back

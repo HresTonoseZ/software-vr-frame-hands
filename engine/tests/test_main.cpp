@@ -306,7 +306,9 @@ static void test_hand_controls() {
     };
     HandState none;
     none.side = Side::Left;
-    HandControls hc;
+    HandControlSettings with_gun;
+    with_gun.gun = true;
+    HandControls hc(with_gun);
     int t = 0;
     auto step = [&](const HandState& rh, bool pinching) {
         HandFrame l = frame(none, false), r = frame(rh, pinching);
