@@ -262,6 +262,63 @@ bool TwoHandPinch::update(int64_t t, bool lp, const Vec3& lw, bool rp, const Vec
     return false;
 }
 
+SleepSettings SleepSettings::from(const Config& c) {
+    SleepSettings s;
+    s.enabled = c.get_bool("sleep_gesture", s.enabled);
+    s.hold_ms = std::max(0, c.get_int("sleep_gesture_hold_ms", s.hold_ms));
+    s.track_every = std::max(1, c.get_int("sleep_track_every", s.track_every));
+    s.cooldown_ms = std::max(0, c.get_int("sleep_gesture_cooldown_ms", s.cooldown_ms));
+    s.touch_mm = static_cast<float>(c.get_double("sleep_gesture_touch_mm", s.touch_mm));
+    return s;
+}
+
+float SleepGesture::straightness(const HandState& h, Joint proximal) {
+    const int p = static_cast<int>(proximal);
+    const Vec3& a = h.joints[p].pose.position;
+    const Vec3& b = h.joints[p + 1].pose.position;
+    const Vec3& c = h.joints[p + 2].pose.position;
+    const Vec3& d = h.joints[p + 3].pose.position;
+    float bones = distance(a, b) + distance(b, c) + distance(c, d);
+    return bones > 1e-5f ? distance(a, d) / bones : 0.0f;
+}
+
+bool SleepGesture::triangle(const HandState& l, const HandState& r, float touch_mm) {
+    if (!l.tracked || !r.tracked) return false;
+    const float touch = touch_mm * 0.001f;
+    if (distance(l.pos(Joint::ThumbTip), r.pos(Joint::ThumbTip)) > touch) return false;
+    if (distance(l.pos(Joint::IndexTip), r.pos(Joint::IndexTip)) > touch) return false;
+    // A triangle, not the tips bunched together: each hand's thumb and index well apart.
+    if (distance(l.pos(Joint::ThumbTip), l.pos(Joint::IndexTip)) < 2 * touch ||
+        distance(r.pos(Joint::ThumbTip), r.pos(Joint::IndexTip)) < 2 * touch)
+        return false;
+    for (const HandState* h : {&l, &r})
+        for (Joint f : {Joint::IndexProximal, Joint::MiddleProximal, Joint::RingProximal, Joint::LittleProximal})
+            if (straightness(*h, f) < 0.8f) return false;
+    return true;
+}
+
+bool SleepGesture::update(int64_t t, const HandState& left, const HandState& right) {
+    if (!left.tracked || !right.tracked) {
+        from_ = 0;
+        if (!gone_) gone_ = t;
+        if (t - gone_ >= 1'000'000'000) released_ = true;  // a hand gone a second: let go
+        return false;
+    }
+    gone_ = 0;
+    if (!triangle(left, right, s_.touch_mm)) {
+        from_ = 0;
+        released_ = true;
+        return false;
+    }
+    if (!from_) from_ = t;
+    if (!s_.enabled || !released_ || t - from_ < int64_t(s_.hold_ms) * 1000000) return false;
+    if (last_toggle_ != 0 && t - last_toggle_ < int64_t(s_.cooldown_ms) * 1000000) return false;
+    last_toggle_ = t;
+    released_ = false;
+    from_ = 0;
+    return true;
+}
+
 DashboardSettings DashboardSettings::from(const Config& c) {
     DashboardSettings s;
     s.enabled = c.get_bool("dashboard_gesture", s.enabled);

@@ -384,6 +384,12 @@ int main(int argc, char** argv) {
         // driver presses the hand's passthrough input (mapped to SteamVR's ToggleRoomView).
         TwoHandPinch passthrough(TwoHandPinchSettings::from(cfg));
         int64_t passthrough_until = 0;
+        // Sleep (power): the two-hand triangle (thumb to thumb, index to index) held puts tracking to sleep: the hand model runs on one camera set
+        // in sleep_track_every, only to see the triangle again, and no hands are sent. The same gesture wakes it.
+        SleepSettings sleep_s = SleepSettings::from(cfg);
+        SleepGesture sleep_gesture(sleep_s);
+        bool asleep = false;
+        uint64_t sleep_sets = 0;
         uint32_t seq = 0;
         auto last_gesture_log = Clock::now();
         // Which head pose goes with a camera frame: the one at the frame's stamp plus head_time_offset_ms. If the
@@ -417,6 +423,12 @@ int main(int argc, char** argv) {
                 proc[0].configure(proc_cfg);
                 proc[1].configure(proc_cfg);
                 passthrough.set_settings(TwoHandPinchSettings::from(proc_cfg));
+                sleep_s = SleepSettings::from(proc_cfg);
+                sleep_gesture.set_settings(sleep_s);
+                if (asleep && !sleep_s.enabled) {
+                    asleep = false;
+                    log("sleep: off (sleep_gesture = 0): tracking again");
+                }
                 int64_t ho = static_cast<int64_t>(proc_cfg.get_double("head_time_offset_ms", 0) * 1e6);
                 if (ho != head_off_ns) {
                     head_off_ns = ho;
@@ -553,14 +565,29 @@ int main(int argc, char** argv) {
                                 std::chrono::steady_clock::now().time_since_epoch()).count() - in.frames[0].timestamp_ns / 1000;
                 if (a > 0 && a < 2'000'000) arrive_us_total += a;
             }
-            cpu_watch.start();
-            BackendOutput o = backend->process(in);
-            for (int k = 0; k < 2; ++k)
-                if (in.paused & (1 << k)) o.hands[k].tracked = false;  // every backend, even ones that ignore it
-            {
+            // Asleep: the hand model runs on one set in sleep_track_every; the others go out with no hands.
+            const bool run_backend = !asleep || sleep_sets++ % static_cast<uint64_t>(sleep_s.track_every) == 0;
+            BackendOutput o;
+            if (run_backend) {
+                cpu_watch.start();
+                o = backend->process(in);
                 std::lock_guard<std::mutex> pl(pace_m);
                 cpu_watch.end();
             }
+            for (int k = 0; k < 2; ++k)
+                if (in.paused & (1 << k)) o.hands[k].tracked = false;  // every backend, even ones that ignore it
+            if (run_backend && !in.frames.empty() &&
+                sleep_gesture.update(in.frames[0].timestamp_ns, o.hands[0], o.hands[1])) {
+                asleep = !asleep;
+                sleep_sets = 1;  // the next run is sleep_track_every sets from now
+                if (asleep)
+                    log("sleep: triangle held: tracking asleep (the hand model runs on 1 set in %d, no hands sent); "
+                        "the triangle again wakes it", sleep_s.track_every);
+                else
+                    log("sleep: triangle held: tracking awake");
+            }
+            if (asleep)
+                for (auto& h : o.hands) h.tracked = false;
             int64_t us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - t0).count();
             backend_us_total += us;
             if (us > backend_us_max) backend_us_max = us;

@@ -181,4 +181,37 @@ private:
     Vec3 at_[2]{};
 };
 
+// ---------------------------------------------------------------- Sleep (power)
+struct SleepSettings {
+    bool enabled = true;
+    int hold_ms = 1000;        // the triangle held this long toggles sleep
+    int track_every = 6;       // asleep: the hand model runs on one camera set in this many (~5 a second at 30)
+    int cooldown_ms = 2000;    // after a toggle, nothing toggles again for this long
+    float touch_mm = 35;       // thumb tip to thumb tip, index tip to index tip: at most this far apart
+    static SleepSettings from(const Config& c);
+};
+
+// The triangle: both hands, thumb tip to thumb tip and index tip to index tip, the other fingers straight, held
+// toggles sleep. Asleep, the tracker runs the hand model only now and then and sends no hands, so the headset stays
+// cool while the hands are on a keyboard; the same gesture wakes it. A toggle needs the triangle let go first (both
+// hands tracked without it, or a hand gone for a second), so holding it on doesn't flip sleep back and forth.
+class SleepGesture {
+public:
+    explicit SleepGesture(SleepSettings s = {}) : s_(s) {}
+    void set_settings(SleepSettings s) { s_ = s; }
+    // Both hands of one frame (camera time, joints in one space). Returns true on the frame sleep should toggle.
+    bool update(int64_t t_ns, const HandState& left, const HandState& right);
+
+    static bool triangle(const HandState& left, const HandState& right, float touch_mm = 35);
+    // A finger's straightness: chord / summed bone lengths (1 = straight, about 0.4 = fully curled).
+    static float straightness(const HandState& hand, Joint proximal);
+
+private:
+    SleepSettings s_;
+    int64_t from_ = 0;       // when the triangle started (0 = not held)
+    bool released_ = true;
+    int64_t gone_ = 0;       // when a hand went out of tracking (0 = both tracked)
+    int64_t last_toggle_ = 0;
+};
+
 }  // namespace fht

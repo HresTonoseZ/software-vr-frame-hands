@@ -19,6 +19,10 @@ gesture clicks anything; they will come back reworked.
 - **Hands**: pick the hand you see in the dashboard: bones, a ghost hand, a solid hand or Valve's slim glove.
 - **Hand tracking** on and off with one switch. Tracking runs while the window is open; closing it
   stops tracking. **Start with the headset**: the window opens when SteamVR starts.
+- **Sleep** to keep the headset cool while you don't need hands (typing at a PC, say): make a triangle with both
+  hands, thumb tip to thumb tip and index tip to index tip, other fingers straight, and hold it for a second. The
+  hands go away and the hand model runs only a few times a second; the same triangle brings them back
+  (`sleep_gesture` and friends in `handtracking.conf`).
 - **UmeTrack's models** are built on the headset with one button (a few minutes; nothing to install on a PC).
 - A JSON API, so other apps and scripts can control FrameHands.
 - Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind.

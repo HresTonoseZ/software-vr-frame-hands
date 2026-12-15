@@ -236,6 +236,46 @@ static void test_aim() {
     CHECK(dot(rotate(look_rotation(f, {0, 1, 0}), {0, 0, -1}), f) > 0.9999f);
 }
 
+static void test_sleep_gesture() {
+    // Two flat hands, index tips together; the left thumb tip moved onto the right's: the triangle.
+    HandState right = make_synthetic_hand(Side::Right, {{0, 0, 0}, {}}, {0, 0}, 0);
+    HandState left = make_synthetic_hand(Side::Left, {{-0.044f, 0, 0}, {}}, {0, 0}, 0);
+    left.joints[static_cast<int>(Joint::ThumbTip)].pose.position = right.pos(Joint::ThumbTip) + Vec3{0.005f, 0, 0};
+    CHECK(SleepGesture::triangle(left, right));
+    HandState apart = left;  // the whole left hand 10 cm away
+    for (auto& j : apart.joints) j.pose.position = j.pose.position + Vec3{0.1f, 0, 0};
+    CHECK(!SleepGesture::triangle(apart, right));
+    HandState fist = make_synthetic_hand(Side::Right, {{0, 0, 0}, {}}, {0, 1}, 0);  // other fingers curled
+    CHECK(!SleepGesture::triangle(left, fist));
+    HandState none;
+    CHECK(!SleepGesture::triangle(left, none));
+
+    SleepGesture g;  // 1 s hold, 2 s cooldown
+    const int64_t ms = 1000000;
+    int fired = 0, at = -1;
+    for (int t = 0; t <= 3000; t += 33)  // held for 3 s: fires once, at 1 s
+        if (g.update(t * ms, left, right)) ++fired, at = t;
+    CHECK(fired == 1 && at >= 990 && at <= 1060);
+    // Sparse frames (asleep: ~5 a second), let go, then the triangle again: fires once more after its hold.
+    CHECK(!g.update(3300 * ms, apart, right));
+    fired = 0;
+    for (int t = 3600; t <= 6000; t += 200)
+        if (g.update(t * ms, left, right)) ++fired, at = t;
+    CHECK(fired == 1 && at >= 4600 && at <= 4800);
+    // A hand lost for a moment while held: not a let-go, so no toggle back.
+    CHECK(!g.update(6100 * ms, left, none));
+    fired = 0;
+    for (int t = 6400; t <= 9000; t += 200) fired += g.update(t * ms, left, right);
+    CHECK(fired == 0);
+    // Off: never fires.
+    SleepSettings off;
+    off.enabled = false;
+    SleepGesture g2(off);
+    fired = 0;
+    for (int t = 0; t <= 3000; t += 33) fired += g2.update(t * ms, left, right);
+    CHECK(fired == 0);
+}
+
 static void test_dashboard() {
     DashboardSettings s;
     s.hand = 0;  // left
@@ -1715,6 +1755,7 @@ int main() {
     test_meta_pinch();
     test_aim();
     test_dashboard();
+    test_sleep_gesture();
     test_one_euro();
     test_synthetic_hand();
     test_skeleton();
