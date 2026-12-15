@@ -184,6 +184,7 @@ private:
 // ---------------------------------------------------------------- Sleep (power)
 struct SleepSettings {
     bool enabled = true;
+    bool on_start = true;      // sleep_on_start: the tracker starts asleep (no hands until the triangle wakes it)
     int hold_ms = 1000;        // the triangle held this long toggles sleep
     int track_every = 6;       // asleep: the hand model runs on one camera set in this many (~5 a second at 30)
     int cooldown_ms = 2000;    // after a toggle, nothing toggles again for this long

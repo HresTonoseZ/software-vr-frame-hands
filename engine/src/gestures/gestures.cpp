@@ -265,6 +265,7 @@ bool TwoHandPinch::update(int64_t t, bool lp, const Vec3& lw, bool rp, const Vec
 SleepSettings SleepSettings::from(const Config& c) {
     SleepSettings s;
     s.enabled = c.get_bool("sleep_gesture", s.enabled);
+    s.on_start = c.get_bool("sleep_on_start", s.on_start);
     s.hold_ms = std::max(0, c.get_int("sleep_gesture_hold_ms", s.hold_ms));
     s.track_every = std::max(1, c.get_int("sleep_track_every", s.track_every));
     s.cooldown_ms = std::max(0, c.get_int("sleep_gesture_cooldown_ms", s.cooldown_ms));

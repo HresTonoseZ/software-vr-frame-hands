@@ -418,7 +418,9 @@ int main(int argc, char** argv) {
             asleep = a;
             write_active_file("framehands-tracker.sleep", a ? "asleep\n" : "awake\n");
         };
-        set_sleep_state(false);
+        // sleep_on_start: no hands until the triangle wakes it (not without the gesture: nothing could wake it).
+        set_sleep_state(sleep_s.enabled && sleep_s.on_start);
+        if (asleep) log("sleep: starting asleep (sleep_on_start): no hands until the triangle is held");
         // FrameHands' own gestures (gesture_set = framehands): the pointer, the right pinch, OK and the palms.
         HandControls controls(HandControlSettings::from(cfg));
         uint32_t seq = 0;
