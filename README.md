@@ -19,8 +19,8 @@ FrameAwake and FrameFX. The gestures are FrameHands' own (below, and the window'
 - **Hand tracking** on and off with one switch. Tracking runs while the window is open; closing it
   stops tracking. **Start with the headset**: the window opens when SteamVR starts.
 - **Gestures** (`gesture_set = framehands`). You point with SteamVR's own head pointer (a dot where you look, as the
-  headset's side button turns it on). Right hand: a quick pinch clicks there; a pinch held (half a second) holds the
-  click (drag) until you let go. Left hand: open palm towards you, then a fist, opens and closes the dashboard; open
+  headset's side button turns it on). Right hand: a quick pinch clicks there; a pinch held holds the click
+  (drag) until you let go; meanwhile a left pinch held is a second hold for apps (to turn and move what you carry). Left hand: open palm towards you, then a fist, opens and closes the dashboard; open
   palm, then the OK sign, toggles passthrough (the palm first keeps them from firing by chance). Both open hands with the palms towards
   you, held, recenter. Nothing else clicks. `framehands gestures off` (or the Gestures page) leaves only the hands.
   (`pointer_gun = 1`: a gun with the right hand switches to the hand's own laser and back.)
@@ -31,7 +31,8 @@ FrameAwake and FrameFX. The gestures are FrameHands' own (below, and the window'
 - **UmeTrack's models** are built on the headset with one button (a few minutes; nothing to install on a PC).
 - A JSON API, so other apps and scripts can control FrameHands.
 - **Gestures for apps with their own pointer** (an overlay that points with your gaze, say): the right hand also has
-  `/input/gesture_click` (a quick pinch) and `/input/gesture_hold` (a pinch held) for SteamVR Input bindings, on the
+  `/input/gesture_click` (a quick pinch) and `/input/gesture_hold` (a pinch held; on the left hand, its pinch while the
+  right one holds) for SteamVR Input bindings, on the
   headset and on a PC. Nothing binds them by default, so games and SteamVR's menus are unchanged.
 - Update, roll back and uninstall from the window. No root, and uninstalling leaves nothing behind.
 - **Hands in PC games** while the Frame streams to a PC: a small SteamVR driver on the PC gets them straight from the

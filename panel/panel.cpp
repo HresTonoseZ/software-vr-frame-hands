@@ -689,9 +689,9 @@ void Panel::page_gestures() {
                "A click where the dot is (SteamVR's head pointer, a dot where you look, as with the headset's side "
                "button). Works while the Steam menu is open.");
   gesture_card(fht::pinch_shape(), "Hold and drag",
-               "Right hand: pinch and keep pinching (half a second).",
-               "Holds the click until you let go: drag by looking (apps that use it, as the virtual desktop, let "
-               "the hand itself move and turn what you carry).");
+               "Right hand: pinch and keep pinching.",
+               "Holds the click until you let go: drag by looking. Meanwhile a left pinch held is a second hold for "
+               "apps that use it (the virtual desktop turns and moves what you carry with it).");
   const fht::GestureShape palm = fht::palm_shape();
   gesture_card(fht::fist_shape(), "Steam menu",
                "Left hand: open palm towards you, then a fist towards you, within a second.",
