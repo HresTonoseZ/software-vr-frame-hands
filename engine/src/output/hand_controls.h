@@ -48,6 +48,7 @@ public:
     void apply(HandFrame& left, HandFrame& right, bool room_valid, const Pose& room_head, int64_t t);
 
     bool pointer() const { return head_mode_; }  // the head pointer (else the right hand's laser), as far as we know
+    bool head_pointer_on() const { return s_.enabled && head_mode_; }  // wire::kHeadPointer
     bool dashboard_toggle() const { return dash_toggle_; }  // the left fist: wire::kDashboardToggle
     bool holding() const { return grab_; }       // the held pinch holds the button
     bool clicking() const { return clicking_; }  // the pinch's click is on (wire::kGestureClick)

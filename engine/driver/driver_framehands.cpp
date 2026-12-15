@@ -1484,6 +1484,8 @@ public:
     // The headset's own side button, pressed for FrameHands' gestures (the gun: SteamVR's head pointer; a pinch or a
     // fist: its click), on the headset device itself, so SteamVR treats it as the real button. Our own component on
     // the headset's property container: created once, the first time it's needed.
+    bool head_taken_ = false;
+    std::chrono::steady_clock::time_point head_take_until_{};
     void press_head_button(bool down) {
         if (!head_button_tried_ && (down || std::chrono::steady_clock::now() - started_ > std::chrono::seconds(5))) {
             head_button_tried_ = true;
@@ -1554,8 +1556,16 @@ public:
             if (toggle && !dash_toggle_) dash_toggle_close_ = dash;
             dash_toggle_ = toggle;
             if (hands_[0]) hands_[0]->set_extra_system(toggle && dash_toggle_close_);
-            press_head_button(fresh && ((pkt.hands[1].flags & wire::kHeadButton) || (toggle && !dash_toggle_close_) ||
-                                        ((pkt.hands[1].flags & wire::kHeadButtonDash) && dash)));
+            // SteamVR starts with the laser on a hand: the first time the right hand shows with the head pointer in use,
+            // a press of the side button hands the pointer to the head (as the button itself does).
+            if (!head_taken_ && fresh && pkt.hands[1].tracked && (pkt.hands[1].flags & wire::kHeadPointer)) {
+                head_taken_ = true;
+                head_take_until_ = now + std::chrono::milliseconds(150);
+                log("the right hand shows with the head pointer in use: a press of the side button for it");
+            }
+            press_head_button(now < head_take_until_ ||
+                              (fresh && ((pkt.hands[1].flags & wire::kHeadButton) || (toggle && !dash_toggle_close_) ||
+                                         ((pkt.hands[1].flags & wire::kHeadButtonDash) && dash))));
         }
         // How old is this hand data? Its timestamp is the camera exposure (Frame's CLOCK_MONOTONIC). On the Frame
         // that's our clock too; on the PC it isn't, so use the time since it arrived plus the Frame's

@@ -69,6 +69,9 @@ enum HandFlags : uint8_t {
     // Nothing binds them by default, so games and SteamVR's menus are unchanged.
     kGestureClick = 1 << 5,  // the right pinch's click (a short press after letting go)
     kGestureHold = 1 << 6,   // right hand: its hold (a drag); left hand: its fist while the right holds (to turn it)
+    kHeadPointer = 1 << 7,   // right hand's packet: the gestures point with SteamVR's head pointer. When SteamVR has just
+                             // started, it gives the laser to a hand: the Frame's driver presses the side button once
+                             // the right hand shows, so the head pointer takes over.
 };
 
 #pragma pack(push, 1)
