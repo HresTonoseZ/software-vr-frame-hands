@@ -2,9 +2,11 @@
 //   - two pointers: SteamVR's own head pointer (a dot where you look; the default) or the right hand's laser. The
 //     right hand's gun (fist, index and thumb out), held, switches: to the head, a press of the headset's side button
 //     (as the button itself does); to the hand, a press of its pinch (the compositor's "switch the laser here");
-//   - the right hand's pinch, let go, clicks (head: the side button; hand: the hand's pinch; only a click);
-//   - two-pose gestures, each starting with the open palm towards you: right hand, then a fist: holds the click down
-//     while the fist lasts (a drag); left hand, then a fist: opens the dashboard (with the side button, so the head
+//   - the right hand's pinch, let go quickly, clicks; held (pinch_hold_ms), holds the click down until let go (a
+//     drag) (head: the side button; hand: the hand's pinch);
+//   - while the right pinch holds, the left pinch held is a second hold (the left hand's gesture_hold: an app turns
+//     and moves what the right hand carries with it);
+//   - two-pose gestures, each starting with the open palm towards you: left hand, then a fist: opens the dashboard (with the side button, so the head
 //     pointer comes with it, as with the button) or closes it (the left system button: the controller's Steam
 //     button); left hand, then the OK sign: passthrough;
 //   - both open hands with the palms towards you, held, recenter (SteamVR's recenter long press);
@@ -24,7 +26,8 @@ struct HandControlSettings {
     bool gun = false;             // pointer_gun: the gun switches head pointer / hand laser (off: the head pointer only)
     int gun_hold_ms = 400;        // the gun held this long switches
     int click_ms = 100;           // a pinch's click lasts this long
-    int pinch_max_ms = 800;       // a pinch held longer isn't a click
+    int pinch_hold_ms = 300;      // a pinch held this long holds the click (let go sooner: a click)
+    int left_hold_ms = 100;       // the left pinch held this long (while the right holds) is the second hold
     // Two-pose gestures: first the open palm towards you (held seq_arm_ms), then within seq_window_ms the second pose
     // (held seq_pose_ms; a fist facing you within seq_facing_deg).
     int seq_arm_ms = 200, seq_window_ms = 1200, seq_pose_ms = 150;
@@ -46,10 +49,10 @@ public:
 
     bool pointer() const { return head_mode_; }  // the head pointer (else the right hand's laser), as far as we know
     bool dashboard_toggle() const { return dash_toggle_; }  // the left fist: wire::kDashboardToggle
-    bool holding() const { return grab_; }       // the fist holds the button
+    bool holding() const { return grab_; }       // the held pinch holds the button
     bool clicking() const { return clicking_; }  // the pinch's click is on (wire::kGestureClick)
-    // While the right hand holds, the left fist towards you (no palm first) is held too: the left hand's
-    // wire::kGestureHold, for an app to turn what the right hand carries. The left sequences wait meanwhile.
+    // While the right hand holds, the left pinch held is a hold too: the left hand's wire::kGestureHold, for an app to
+    // turn and move what the right hand carries. The left sequences wait meanwhile.
     bool left_holding() const { return lhold_; }
     // Press the headset's side button now (wire::kHeadButton), or only if the dashboard is open (kHeadButtonDash).
     bool head_button() const { return head_button_; }
@@ -77,6 +80,7 @@ private:
     int64_t pinch_from_ = 0, click_until_ = 0;
     bool clicking_ = false;
     bool lhold_ = false;
+    int64_t lpinch_from_ = 0;
     bool lfist_ = false;
     int64_t lfist_from_ = 0, system_until_ = 0;
     bool ok_ = false;

@@ -675,7 +675,7 @@ void Panel::gesture_card(const fht::GestureShape& g, const char* title, const ch
 }
 
 void Panel::page_gestures() {
-  page_title("Gestures", "What your hands do in SteamVR. Most start with the open palm towards you, so they don't "
+  page_title("Gestures", "What your hands do in SteamVR. The left hand's start with the open palm towards you, so they don't "
                          "fire by chance; nothing else your hands do clicks anything.");
   if (switch_row("Gestures", "Off: your hands are shown and nothing more, no pointer and no clicks.", gestures_on_)) {
     gestures_on_ = !gestures_on_;
@@ -685,13 +685,14 @@ void Panel::page_gestures() {
   }
   ImGui::Dummy(ImVec2(1, 12));
   gesture_card(fht::pinch_shape(), "Click",
-               "Right hand: pinch (thumb on index) and let go.",
+               "Right hand: pinch (thumb on index) and let go quickly.",
                "A click where the dot is (SteamVR's head pointer, a dot where you look, as with the headset's side "
-               "button). Only a click: holding the pinch holds nothing. Works while the Steam menu is open.");
+               "button). Works while the Steam menu is open.");
+  gesture_card(fht::pinch_shape(), "Hold and drag",
+               "Right hand: pinch and keep pinching.",
+               "Holds the click until you let go: drag by looking. Meanwhile a left pinch held is a second hold for "
+               "apps that use it (the virtual desktop turns and moves what you carry with it).");
   const fht::GestureShape palm = fht::palm_shape();
-  gesture_card(fht::fist_shape(), "Hold and drag",
-               "Right hand: open palm towards you, then a fist (palm side still towards you).",
-               "Holds the click while you keep the fist: drag by looking. A fist alone does nothing.", nullptr, 0, &palm);
   gesture_card(fht::fist_shape(), "Steam menu",
                "Left hand: open palm towards you, then a fist towards you, within a second.",
                "Opens the dashboard (with the head pointer, as the side button does) or closes it, as the "

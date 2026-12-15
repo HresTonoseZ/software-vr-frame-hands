@@ -329,27 +329,24 @@ static void test_hand_controls() {
     CHECK(clicked == 0);
     for (int k = 0; k < 6; ++k) { r = step(flat, false); clicked += hc.head_button_dash(); CHECK(!hc.head_button() && r.buttons == 0); }
     CHECK(clicked >= 3 && clicked <= 4);
-    // A long pinch: no click.
+    // A held pinch: the side button held down from pinch_hold_ms until it is let go, and no click after it.
+    int holding = 0;
+    for (int k = 0; k < 35; ++k) {
+        step(pinch, true);
+        holding += hc.holding();
+        CHECK(hc.holding() == hc.head_button_dash());
+    }
+    CHECK(holding >= 24 && holding <= 26);
     clicked = 0;
-    for (int k = 0; k < 35; ++k) { step(pinch, true); clicked += hc.head_button_dash(); }
     for (int k = 0; k < 6; ++k) { step(flat, false); clicked += hc.head_button_dash(); }
-    CHECK(clicked == 0);
+    CHECK(clicked == 0 && !hc.holding());
     // A fist alone: nothing.
     for (int k = 0; k < 15; ++k) step(make_fist(here, {}), false);
     CHECK(!hc.holding() && !hc.head_button_dash());
     step(flat, false);
-    // The palm towards you, then a fist towards you: the side button held while the fist lasts.
-    auto palm_then_fist = [&]() {
-        for (int k = 0; k < 9; ++k) step(right_at(here, palms, {0, 0}), false);
-        for (int k = 0; k < 3; ++k) step(flat, false);  // on the way
-        for (int k = 0; k < 7; ++k) step(make_fist(here, palms), false);
+    auto pinch_hold = [&]() {
+        for (int k = 0; k < 12; ++k) step(pinch, true);
     };
-    palm_then_fist();
-    CHECK(hc.holding() && hc.head_button_dash());
-    for (int k = 0; k < 30; ++k) step(make_fist(here + Vec3{0, 0, 0.1f}, {}), false);
-    CHECK(hc.head_button_dash());
-    step(flat, false);
-    CHECK(!hc.holding() && !hc.head_button_dash());
     // The gun: the laser to the right hand (a press of its pinch), its own pointer ray, no side button.
     int back = 0, pressed = 0;
     for (int k = 0; k < 20; ++k) { r = step(gunh, false); back += (r.buttons & wire::kIndexPinch) != 0; pressed += hc.head_button(); }
@@ -361,9 +358,9 @@ static void test_hand_controls() {
     for (int k = 0; k < 6; ++k) clicked += (step(pinch, true).buttons & wire::kIndexPinch) != 0;
     for (int k = 0; k < 6; ++k) { clicked += (step(flat, false).buttons & wire::kIndexPinch) != 0; CHECK(!hc.head_button_dash()); }
     CHECK(clicked >= 3 && clicked <= 4);
-    palm_then_fist();
-    r = step(make_fist(here, {}), false);
-    CHECK((r.buttons & wire::kIndexPinch) && !hc.head_button_dash());
+    pinch_hold();
+    r = step(pinch, true);
+    CHECK(hc.holding() && (r.buttons & wire::kIndexPinch) && !hc.head_button_dash());
     step(flat, false);
     // The gun again: the head pointer, by a press of the side button.
     pressed = 0;
@@ -392,13 +389,13 @@ static void test_hand_controls() {
     for (int k = 0; k < 9; ++k) left(make_synthetic_hand(Side::Left, {lhere, palms}, {0, 0}, 0), false);
     for (int k = 0; k < 30; ++k) left(ok, true);
     CHECK(fired == 1 && held >= 5 && held <= 8 && sys <= 6);
-    // While the right hand holds: the left fist towards you is a second hold (no palm needed), and the left palm, then
-    // fist, opens no dashboard.
-    palm_then_fist();
+    // While the right pinch holds: the left pinch held is a second hold, and the left palm, then fist, opens no
+    // dashboard.
+    pinch_hold();
     CHECK(hc.holding() && !hc.left_holding());
     int lsys = 0, lheld = 0;
-    auto both = [&](const HandState& lh) {
-        l = frame(lh, false), r = frame(make_fist(here, palms), false);
+    auto both = [&](const HandState& lh, bool lpinch = false) {
+        l = frame(lh, lpinch), r = frame(pinch, true);
         hc.apply(l, r, true, head, int64_t(t) * ms);
         t += 33;
         lsys += hc.dashboard_toggle();
@@ -406,7 +403,9 @@ static void test_hand_controls() {
     };
     for (int k = 0; k < 9; ++k) both(make_synthetic_hand(Side::Left, {lhere, palms}, {0, 0}, 0));
     for (int k = 0; k < 20; ++k) both(make_fist(lhere, palms, Side::Left));
-    CHECK(hc.holding() && hc.left_holding() && lsys == 0 && lheld >= 14);
+    CHECK(hc.holding() && !hc.left_holding() && lsys == 0 && lheld == 0);
+    for (int k = 0; k < 10; ++k) both(make_synthetic_hand(Side::Left, {lhere, {}}, {1, 0}, 0), true);
+    CHECK(hc.holding() && hc.left_holding() && lsys == 0 && lheld >= 6 && lheld <= 7);
     both(make_synthetic_hand(Side::Left, {lhere, {}}, {0, 0}, 0));
     CHECK(!hc.left_holding());
     step(flat, false);

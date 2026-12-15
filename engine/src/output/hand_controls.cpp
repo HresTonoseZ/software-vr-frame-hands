@@ -13,7 +13,7 @@ HandControlSettings HandControlSettings::from(const Config& c) {
     s.gun = c.get_bool("pointer_gun", s.gun);
     s.gun_hold_ms = c.get_int("pointer_gun_hold_ms", s.gun_hold_ms);
     s.click_ms = c.get_int("pinch_click_ms", s.click_ms);
-    s.pinch_max_ms = c.get_int("pinch_click_max_ms", s.pinch_max_ms);
+    s.pinch_hold_ms = c.get_int("pinch_hold_ms", s.pinch_hold_ms);
     s.seq_arm_ms = c.get_int("sequence_palm_ms", s.seq_arm_ms);
     s.seq_window_ms = c.get_int("sequence_window_ms", s.seq_window_ms);
     s.seq_pose_ms = c.get_int("sequence_pose_ms", s.seq_pose_ms);
@@ -72,6 +72,7 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
         return;
     }
     const bool right_pinch = r.hand.tracked && (r.buttons & wire::kIndexPinch) != 0;
+    const bool left_pinch = l.hand.tracked && (l.buttons & wire::kIndexPinch) != 0;
     const Pose hand_aim = r.aim;  // HandProcessor's pointer ray (head-relative)
     for (HandFrame* f : {&l, &r}) {
         f->buttons = 0;
@@ -102,33 +103,25 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
     }
     if (t < head_until_) head_button_ = true;
 
-    // Palm towards you, then a fist towards you (the second pose within seq_window_ms): the side button held down
-    // while the fist lasts (a drag where you look). A fist alone does nothing (a pinch's curled fingers looked like one).
-    arm(1, rh, t);
+    // The pinch: let go before pinch_hold_ms, a click on letting go; held that long, the click held down until it is
+    // let go (a drag where you look). Not while making a fist or the gun (curled fingers can look like a pinch).
     {
         const bool f = fist(rh, fist_);
         if (f && !fist_) fist_from_ = t;
         fist_ = f;
-        const bool was = grab_;
-        if (!grab_ && f && armed(1, t) && faces(rh) && t - fist_from_ >= ms(s_.seq_pose_ms)) {
-            grab_ = true;
-            seq_[1].armed_until = 0;
-        }
-        grab_ = grab_ && f;
-        if (grab_ && !was) notes.push_back(head_mode_ ? "hold (right palm, then fist): side button down" : "hold (right palm, then fist): hand pinch down");
-    }
-
-    // The pinch: a click on letting go (a short pinch, not part of a fist or the gun): a press of the side button.
-    {
         if (right_pinch && !pinching_) {
             pinching_ = true;
             pinch_from_ = t;
             pinch_spoilt_ = fist_ || gun_;
         }
-        if (pinching_) pinch_spoilt_ = pinch_spoilt_ || fist_ || grab_;
+        if (pinching_) pinch_spoilt_ = pinch_spoilt_ || fist_ || gun_;
+        const bool was = grab_;
+        if (pinching_ && right_pinch && !pinch_spoilt_ && t - pinch_from_ >= ms(s_.pinch_hold_ms)) grab_ = true;
+        if (!right_pinch) grab_ = false;
+        if (grab_ && !was) notes.push_back(head_mode_ ? "hold (right pinch held): side button down" : "hold (right pinch held): hand pinch down");
         if (!right_pinch && pinching_) {
             pinching_ = false;
-            if (!pinch_spoilt_ && t - pinch_from_ <= ms(s_.pinch_max_ms)) {
+            if (!pinch_spoilt_ && !was) {
                 click_until_ = t + ms(s_.click_ms);
                 notes.push_back(head_mode_ ? "click (right pinch): side button" : "click (right pinch): hand pinch");
             }
@@ -163,11 +156,13 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
         const bool f = fist(l.hand, lfist_);
         if (f && !lfist_) lfist_from_ = t;
         lfist_ = f;
-        // While the right hand holds: the left fist towards you is a second hold (turning what the right carries),
-        // and neither the dashboard nor passthrough can start.
+        // While the right hand holds: the left pinch held is a second hold (turning and moving what the right
+        // carries), and neither the dashboard nor passthrough can start.
+        if (left_pinch && !lpinch_from_) lpinch_from_ = t;
+        if (!left_pinch) lpinch_from_ = 0;
         const bool was = lhold_;
-        lhold_ = f && (lhold_ || (grab_ && faces(l.hand) && t - lfist_from_ >= ms(s_.seq_pose_ms)));
-        if (lhold_ && !was) notes.push_back("left hold (left fist while the right holds)");
+        lhold_ = left_pinch && (lhold_ || (grab_ && t - lpinch_from_ >= ms(s_.left_hold_ms)));
+        if (lhold_ && !was) notes.push_back("left hold (left pinch while the right holds)");
         if (grab_ || lhold_) seq_[0].armed_until = 0;
         if (f && armed(0, t) && faces(l.hand) && t - lfist_from_ >= ms(s_.seq_pose_ms)) {
             seq_[0].armed_until = 0;
