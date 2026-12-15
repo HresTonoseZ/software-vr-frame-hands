@@ -48,6 +48,9 @@ public:
     bool dashboard_toggle() const { return dash_toggle_; }  // the left fist: wire::kDashboardToggle
     bool holding() const { return grab_; }       // the fist holds the button
     bool clicking() const { return clicking_; }  // the pinch's click is on (wire::kGestureClick)
+    // While the right hand holds, the left fist towards you (no palm first) is held too: the left hand's
+    // wire::kGestureHold, for an app to turn what the right hand carries. The left sequences wait meanwhile.
+    bool left_holding() const { return lhold_; }
     // Press the headset's side button now (wire::kHeadButton), or only if the dashboard is open (kHeadButtonDash).
     bool head_button() const { return head_button_; }
     bool head_button_dash() const { return head_button_dash_; }
@@ -73,6 +76,7 @@ private:
     bool pinching_ = false, pinch_spoilt_ = false;
     int64_t pinch_from_ = 0, click_until_ = 0;
     bool clicking_ = false;
+    bool lhold_ = false;
     bool lfist_ = false;
     int64_t lfist_from_ = 0, system_until_ = 0;
     bool ok_ = false;

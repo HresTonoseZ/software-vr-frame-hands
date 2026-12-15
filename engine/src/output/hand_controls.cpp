@@ -68,7 +68,7 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
     notes.clear();
     head_button_ = head_button_dash_ = dash_toggle_ = clicking_ = false;
     if (!s_.enabled) {
-        grab_ = false;
+        grab_ = lhold_ = false;
         return;
     }
     const bool right_pinch = r.hand.tracked && (r.buttons & wire::kIndexPinch) != 0;
@@ -163,6 +163,12 @@ void HandControls::apply(HandFrame& l, HandFrame& r, bool room_valid, const Pose
         const bool f = fist(l.hand, lfist_);
         if (f && !lfist_) lfist_from_ = t;
         lfist_ = f;
+        // While the right hand holds: the left fist towards you is a second hold (turning what the right carries),
+        // and neither the dashboard nor passthrough can start.
+        const bool was = lhold_;
+        lhold_ = f && (lhold_ || (grab_ && faces(l.hand) && t - lfist_from_ >= ms(s_.seq_pose_ms)));
+        if (lhold_ && !was) notes.push_back("left hold (left fist while the right holds)");
+        if (grab_ || lhold_) seq_[0].armed_until = 0;
         if (f && armed(0, t) && faces(l.hand) && t - lfist_from_ >= ms(s_.seq_pose_ms)) {
             seq_[0].armed_until = 0;
             system_until_ = t + ms(150);
