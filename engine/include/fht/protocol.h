@@ -62,6 +62,8 @@ enum HandFlags : uint8_t {
     // headset itself, so SteamVR's own head pointer comes on and clicks as with the real button):
     kHeadButton = 1 << 2,       // pressed, whatever is open
     kHeadButtonDash = 1 << 3,   // pressed, only while the dashboard is open (a pinch's click, a fist's hold)
+    kDashboardToggle = 1 << 4,  // left hand's packet: open the dashboard with the side button (the head pointer
+                                // with it, as the button does) or, open, close it with the left hand's system button
 };
 
 #pragma pack(push, 1)

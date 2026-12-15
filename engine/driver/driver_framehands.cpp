@@ -628,7 +628,7 @@ public:
             last_pt_ = pt;
             if (pt_active_ && tnow - pt_start_ >= std::chrono::milliseconds(100)) pt_active_ = false;
             send_bool(passthrough_click_, pt_active_);
-            bool sys = system_button_ && (w->buttons & wire::kSystem) != 0;
+            bool sys = system_button_ && ((w->buttons & wire::kSystem) != 0 || extra_system_);
             send_bool(system_click_, sys);
             update_gestures(w->gestures);
             send_bool(recenter_click_, system_button_ && (w->gestures & wire::kRecenterHeld) != 0);
@@ -838,6 +838,7 @@ public:
     void set_point_click(bool on) { point_click_ = on; }
     void set_gestures(bool on) { gestures_ = on; }
     void set_dashboard(bool open) { dashboard_ = open; }
+    void set_extra_system(bool on) { extra_system_ = on; }  // the system button pressed for a gesture (left fist)
     // From framehands-handview (SteamVR's own answer): known = heard from it lately.
     void set_shown(bool known, bool dashboard, bool game) { shown_known_ = known, shown_dash_ = dashboard, shown_game_ = game; }
 
@@ -1228,7 +1229,7 @@ private:
     bool shown_known_ = false, shown_dash_ = false, shown_game_ = false;
     std::string last_pose_why_;
     std::string render_model_ = "{framehands}framehands_hand_invisible";
-    bool last_system_ = false, system_button_ = true;
+    bool last_system_ = false, system_button_ = true, extra_system_ = false;
     vr::VRInputComponentHandle_t tip_ = vr::k_ulInvalidInputComponentHandle;  // /pose/tip: the laser
     bool game_laser_aim_ = true;  // game_laser: in a game /pose/tip = Meta's pointer ray (else the device pose)
     bool gestures_ = false;       // gestures: pinches, fist and hand gestures reach SteamVR
@@ -1536,9 +1537,16 @@ public:
             if (have_ahead) ahead = inbox_.ahead;
             backlog.swap(inbox_.backlog);
         }
-        if (on_frame_) press_head_button(fresh &&
-                          ((pkt.hands[1].flags & wire::kHeadButton) ||
-                           ((pkt.hands[1].flags & wire::kHeadButtonDash) && (st_known_ ? st_dash_ : ev_dash_))));
+        if (on_frame_) {
+            const bool dash = st_known_ ? st_dash_ : ev_dash_;
+            // The left fist: decided when it starts (the dashboard's state flips under the press).
+            const bool toggle = fresh && (pkt.hands[0].flags & wire::kDashboardToggle);
+            if (toggle && !dash_toggle_) dash_toggle_close_ = dash;
+            dash_toggle_ = toggle;
+            if (hands_[0]) hands_[0]->set_extra_system(toggle && dash_toggle_close_);
+            press_head_button(fresh && ((pkt.hands[1].flags & wire::kHeadButton) || (toggle && !dash_toggle_close_) ||
+                                        ((pkt.hands[1].flags & wire::kHeadButtonDash) && dash)));
+        }
         // How old is this hand data? Its timestamp is the camera exposure (Frame's CLOCK_MONOTONIC). On the Frame
         // that's our clock too; on the PC it isn't, so use the time since it arrived plus the Frame's
         // camera-to-packet time (fht-trackerd logs it; assumed_frame_latency_ms).
@@ -2513,6 +2521,7 @@ private:
     bool ev_dash_ = true, st_known_ = false, st_dash_ = false;
     vr::VRInputComponentHandle_t head_button_ = vr::k_ulInvalidInputComponentHandle;
     bool head_button_tried_ = false, head_button_down_ = false;
+    bool dash_toggle_ = false, dash_toggle_close_ = false;
     bool st_drawing_ = false;  // the Frame's framehands-handview draws hands now (passed on to a PC, which then hides its own)
     int stream_state_[2] = {0, 0};
     int no_data_release_ms_ = 3000, handover_settle_ms_ = 500, stream_start_ms_ = 5000;

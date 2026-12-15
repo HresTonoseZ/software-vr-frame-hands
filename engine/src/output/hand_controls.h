@@ -1,10 +1,11 @@
 // FrameHands' own gestures (gesture_set = framehands, the default), in place of UmeFrame's pinch-everything set:
-//   - the right hand's gun (fist, index and thumb out), held, turns SteamVR's head pointer on or off: on presses the
-//     headset's side button (as the button itself does: the dot where you look); off hands the laser to the right
-//     hand, which points at the floor;
-//   - the right hand's pinch, let go, clicks there (a press of the side button; only a click);
-//   - the right hand's fist holds the side button down (drag where you look);
-//   - the left hand's fist opens or closes the dashboard (the controller's Steam button);
+//   - two pointers: SteamVR's own head pointer (a dot where you look; the default) or the right hand's laser. The
+//     right hand's gun (fist, index and thumb out), held, switches: to the head, a press of the headset's side button
+//     (as the button itself does); to the hand, a press of its pinch (the compositor's "switch the laser here");
+//   - the right hand's pinch, let go, clicks (head: the side button; hand: the hand's pinch; only a click);
+//   - the right hand's fist holds it down (a drag: by the head, or the hand's laser with its turn and distance);
+//   - the left hand's fist opens the dashboard (with the side button, so the head pointer comes with it, as with the
+//     button) or closes it (the left hand's system button: the controller's Steam button);
 //   - the left hand's OK sign (thumb on index, the other fingers straight) toggles passthrough;
 //   - both open hands with the palms towards you, held, recenter (SteamVR's recenter long press);
 //   - (the triangle puts tracking to sleep: SleepGesture, in the tracker.)
@@ -41,7 +42,8 @@ public:
     // head-relative). t: camera time.
     void apply(HandFrame& left, HandFrame& right, bool room_valid, const Pose& room_head, int64_t t);
 
-    bool pointer() const { return head_mode_; }  // the head pointer is on (as far as we know)
+    bool pointer() const { return head_mode_; }  // the head pointer (else the right hand's laser), as far as we know
+    bool dashboard_toggle() const { return dash_toggle_; }  // the left fist: wire::kDashboardToggle
     bool holding() const { return grab_; }       // the fist holds the button
     // Press the headset's side button now (wire::kHeadButton), or only if the dashboard is open (kHeadButtonDash).
     bool head_button() const { return head_button_; }
@@ -52,7 +54,7 @@ private:
     bool gun(const HandState& h) const;
     bool fist(const HandState& h, bool held) const;
     HandControlSettings s_;
-    bool head_mode_ = false, head_button_ = false, head_button_dash_ = false;
+    bool head_mode_ = true, dash_toggle_ = false, head_button_ = false, head_button_dash_ = false;
     int64_t head_until_ = 0, laser_back_until_ = 0;
     bool gun_ = false, gun_spent_ = false;
     int64_t gun_from_ = 0;

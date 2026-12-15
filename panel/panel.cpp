@@ -672,20 +672,21 @@ void Panel::page_gestures() {
     toast(gestures_on_ ? "Gestures on" : "Gestures off");
   }
   ImGui::Dummy(ImVec2(1, 12));
-  gesture_card(fht::gun_shape(), "Head pointer on / off",
+  gesture_card(fht::gun_shape(), "Head pointer or hand laser",
                "Right hand: a gun (index and thumb out, the other fingers curled), held for a moment.",
-               "Turns on SteamVR's own head pointer, as the headset's side button does: a dot where you look. The gun "
-               "again turns it off.");
+               "Switches between SteamVR's own head pointer (a dot where you look, as with the headset's side button; "
+               "the default) and a laser from your right hand.");
   gesture_card(fht::pinch_shape(), "Click",
                "Right hand: pinch (thumb on index) and let go.",
-               "A click where the dot is, as a press of the side button. Only a click: holding the pinch holds nothing. "
-               "Works while the dashboard (or the Steam menu) is open.");
+               "A click where the dot or the laser points. Only a click: holding the pinch holds nothing.");
   gesture_card(fht::fist_shape(), "Hold and drag",
                "Right hand: a fist (thumb over the fingers).",
-               "Holds the side button down while you keep the fist: drag where you look.");
+               "Holds the click while you keep the fist. With the head pointer you drag by looking; with the hand "
+               "laser, by turning the fist and moving it nearer or further.");
   gesture_card(fht::fist_shape(), "Steam menu",
                "Left hand: a fist, held for a moment.",
-               "Opens or closes the dashboard, as the controller's Steam button.");
+               "Opens the dashboard (with the head pointer, as the side button does) or closes it, as the "
+               "controller's Steam button.");
   gesture_card(fht::ok_shape(), "Passthrough",
                "OK sign with the left hand: thumb on index, the other fingers straight.",
                "Hold it for a moment: passthrough on. Again: off.");
