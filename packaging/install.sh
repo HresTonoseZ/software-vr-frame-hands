@@ -106,12 +106,21 @@ app_before_uninstall() {
   systemctl --user daemon-reload 2>/dev/null || true
   if [ -f "$OPENVRPATHS" ] && grep -q "$PROG/driver/$APP" "$OPENVRPATHS"; then
     python3 - "$OPENVRPATHS" "$PROG/driver/$APP" <<'PY'
-import json, sys
+import json, os, sys
 path, driver = sys.argv[1:]
-d = json.load(open(path))
+with open(path) as f:
+    d = json.load(f)
 ext = [p for p in d.get("external_drivers") or [] if p != driver]
 d["external_drivers"] = ext or None
-json.dump(d, open(path, "w"), indent=1)
+# Next to it first, then one rename: cut off half-way, SteamVR still has its whole file.
+tmp = path + ".tmp-framehands"
+with open(tmp, "w") as f:
+    json.dump(d, f, indent="\t")
+    f.write("\n")
+    f.flush()
+    os.fsync(f.fileno())
+os.chmod(tmp, os.stat(path).st_mode & 0o777)
+os.replace(tmp, path)
 PY
   fi
   if [ "$was_loaded" = 1 ] && systemctl --user is-active --quiet steamvr.service 2>/dev/null; then

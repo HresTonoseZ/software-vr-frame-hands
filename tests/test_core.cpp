@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <string>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "core.h"
@@ -80,6 +81,30 @@ int main() {
                                    "{\"external_drivers\": [\"/other\", \"" + fh::driver_dir() + "\"]}"));
   CHECK(fh::driver_registered());
 
+  // Turning on is all or nothing: without SteamVR's openvrpaths.vrpath the driver cannot be
+  // registered, and camtap and the tracker service must not stay behind. A stand-in
+  // systemctl first in PATH keeps the test away from the real one.
+  {
+    const std::string bin = home + "/bin";
+    CHECK(fh::write_text_file_atomic(bin + "/systemctl", "#!/bin/sh\nexit 1\n"));
+    chmod((bin + "/systemctl").c_str(), 0755);
+    const std::string old_path = std::getenv("PATH") ? std::getenv("PATH") : "";
+    setenv("PATH", (bin + ":" + old_path).c_str(), 1);
+    std::remove(fh::openvrpaths().c_str());
+    CHECK(fh::write_text_file_atomic(fh::camtap_lib(), "x"));
+    CHECK(fh::write_text_file_atomic(fh::driver_dir() + "/driver.vrdrivermanifest", "{}"));
+    fh::Config off;
+    CHECK(fh::save_config(off));
+    fh::Config on;
+    on.enabled = true;
+    std::string err;
+    CHECK(!fh::apply(on, false, &err) && !err.empty());
+    CHECK(!fh::file_exists(fh::dropin_file()));
+    CHECK(!fh::file_exists(home + "/.config/systemd/user/framehands-tracker.service"));
+    CHECK(!fh::load_config().enabled);
+    setenv("PATH", old_path.c_str(), 1);
+  }
+
   // Status JSON has what the window and scripts read.
   fh::Status s;
   s.cfg.enabled = true;
@@ -90,7 +115,7 @@ int main() {
   CHECK(j["tracker"]["running"] == true && j["tracker"]["model"] == "umetrack");
   CHECK(j.contains("restart_needed") && j.contains("models") && j.contains("driver") && j.contains("camtap"));
 
-  std::system(("rm -rf '" + home + "'").c_str());
+  if (std::system(("rm -rf '" + home + "'").c_str()) != 0) std::fprintf(stderr, "could not remove %s\n", home.c_str());
   if (failures) std::fprintf(stderr, "%d check(s) failed\n", failures);
   else std::fprintf(stderr, "all core tests passed\n");
   return failures ? 1 : 0;

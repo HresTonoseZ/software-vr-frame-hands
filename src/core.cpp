@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <string>
 #include <vector>
 
 #include <dirent.h>
@@ -34,6 +35,39 @@ std::string q(const std::string& s) {
 std::string trim(std::string s) {
   while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) s.pop_back();
   return s;
+}
+
+std::string command_output(const std::string& cmd) {
+  std::string out;
+  if (FILE* p = popen((cmd + " 2>/dev/null").c_str(), "r")) {
+    char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), p)) > 0) out.append(buf, n);
+    pclose(p);
+  }
+  return out;
+}
+
+// Splits a systemd Environment= value into its assignments ("A=b" "C=d e" ...).
+std::vector<std::string> env_assignments(const std::string& v) {
+  std::vector<std::string> out;
+  std::string cur;
+  bool quoted = false, any = false;
+  for (char ch : v) {
+    if (ch == '"') {
+      quoted = !quoted;
+      any = true;
+    } else if (!quoted && (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')) {
+      if (any) out.push_back(cur);
+      cur.clear();
+      any = false;
+    } else {
+      cur += ch;
+      any = true;
+    }
+  }
+  if (any) out.push_back(cur);
+  return out;
 }
 
 std::string tracker_unit_path() { return unit_dir() + "/" + kTrackerUnit; }
@@ -155,13 +189,25 @@ bool write_text_file_atomic(const std::string& path, const std::string& text) {
   const size_t slash = path.rfind('/');
   if (slash != std::string::npos && !make_dirs(path.substr(0, slash))) return false;
   const std::string tmp = path + ".tmp";
-  {
-    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    f << text;
-    if (!f.flush()) return false;
+  struct stat st;
+  const bool existed = stat(path.c_str(), &st) == 0;
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  if (fd < 0) return false;
+  if (existed) fchmod(fd, st.st_mode & 0777);  // keep the file's permissions
+  bool ok = true;
+  for (size_t done = 0; ok && done < text.size();) {
+    const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) ok = false;
+    else done += size_t(n);
   }
-  return std::rename(tmp.c_str(), path.c_str()) == 0;
+  // On the disk before the rename: if the battery dies right then, the old file or the
+  // new one is there afterwards, never an empty one.
+  ok = ok && ::fsync(fd) == 0;
+  ok = ::close(fd) == 0 && ok;
+  if (ok && std::rename(tmp.c_str(), path.c_str()) == 0) return true;
+  std::remove(tmp.c_str());
+  return false;
 }
 
 bool file_exists(const std::string& path) { return access(path.c_str(), F_OK) == 0; }
@@ -199,22 +245,25 @@ bool camtap_set(bool on, std::string* err) {
     if (err) *err = "camtap is not installed (" + camtap_lib() + ")";
     return false;
   }
-  std::string others;
-  if (FILE* p = popen("systemctl --user show steamvr.service -p Environment --value 2>/dev/null", "r")) {
-    char buf[4096];
-    std::string env;
-    while (std::fgets(buf, sizeof(buf), p)) env += buf;
-    pclose(p);
-    std::istringstream ss(env);
-    std::string var;
-    while (ss >> var) {
-      if (var.rfind("LD_PRELOAD=", 0) != 0) continue;
-      std::istringstream libs(var.substr(11));
-      std::string lib;
-      while (std::getline(libs, lib, ':'))
-        if (!lib.empty() && lib.find("framehands_camtap") == std::string::npos) others += " " + lib;
+  // Other mods' LD_PRELOAD as steamvr.service's own files set it, ours left out: read from
+  // our own drop-in, a library another mod has since dropped would be carried along forever.
+  std::string others, preload;
+  bool ours = false;
+  std::istringstream unit(command_output("systemctl --user cat steamvr.service"));
+  for (std::string line; std::getline(unit, line);) {
+    if (line.rfind("# /", 0) == 0) {  // "# /path/of/the/next/file"
+      ours = line.substr(2) == f;
+      continue;
     }
+    if (ours || line.rfind("Environment=", 0) != 0) continue;
+    for (const std::string& a : env_assignments(line.substr(12)))
+      if (a.rfind("LD_PRELOAD=", 0) == 0) preload = a.substr(11);  // the last one wins, as in systemd
   }
+  for (char& c : preload)
+    if (c == ' ') c = ':';  // LD_PRELOAD takes both
+  std::istringstream libs(preload);
+  for (std::string lib; std::getline(libs, lib, ':');)
+    if (!lib.empty() && lib.find("framehands_camtap") == std::string::npos) others += " " + lib;
   const std::string text = "# FrameHands: camtap reads the camera frames for hand tracking (removed when it is off)\n"
                            "[Service]\nEnvironment=\"LD_PRELOAD=" + camtap_lib() + others + "\"\n";
   std::string old;
@@ -266,6 +315,10 @@ bool tracker_unit_set(bool on, std::string* err) {
       "Description=FrameHands hand tracking\n"
       "After=steamvr.service\n"
       "PartOf=steamvr.service\n"
+      "# A tracker that keeps failing stops after 5 tries in 2 minutes instead of\n"
+      "# restarting every 3 s for good (the window shows it; turning it on again retries).\n"
+      "StartLimitIntervalSec=120\n"
+      "StartLimitBurst=5\n"
       "\n"
       "[Service]\n"
       "ExecStart=" + tracker_exe() + "\n"
@@ -298,9 +351,15 @@ bool autostart_link(bool on, std::string* err) {
 bool tracker_running() {
   return sh(std::string("systemctl --user is-active --quiet ") + kTrackerUnit) == 0;
 }
-void tracker_start() { sh(std::string("systemctl --user start --no-block ") + kTrackerUnit); }
+void tracker_start() {
+  sh(std::string("systemctl --user reset-failed ") + kTrackerUnit);  // a start limit hit before
+  sh(std::string("systemctl --user start --no-block ") + kTrackerUnit);
+}
 void tracker_stop() { sh(std::string("systemctl --user stop ") + kTrackerUnit); }
-void tracker_restart() { sh(std::string("systemctl --user restart --no-block ") + kTrackerUnit); }
+void tracker_restart() {
+  sh(std::string("systemctl --user reset-failed ") + kTrackerUnit);
+  sh(std::string("systemctl --user restart --no-block ") + kTrackerUnit);
+}
 
 bool steamvr_running() { return sh("systemctl --user is-active --quiet steamvr.service") == 0; }
 
@@ -446,8 +505,18 @@ bool apply(const Config& c, bool run_tracker, std::string* err) {
   if (c.enabled) {
     ensure_user_configs();
     if (!tracker_unit_set(true, err) || !camtap_set(true, err) || !driver_set(true, err) ||
-        !autostart_link(c.autostart, err))
+        !autostart_link(c.autostart, err)) {
+      // All or nothing: a half-done "on" (say, SteamVR has never run, so it has no
+      // openvrpaths.vrpath yet) would leave camtap in SteamVR while the window says off.
+      const Config before = load_config();
+      if (!before.enabled) {
+        autostart_link(false, nullptr);
+        tracker_unit_set(false, nullptr);
+        camtap_set(false, nullptr);
+        driver_set(false, nullptr);
+      }
       return false;
+    }
     unlink(tracker_wants_link().c_str());  // older versions started the tracker with SteamVR
     if (run_tracker) tracker_start();
   } else {
