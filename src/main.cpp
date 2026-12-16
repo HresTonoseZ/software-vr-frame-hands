@@ -149,7 +149,11 @@ int build_models(bool pretty) {
   const std::string script = self_dir() + "/build_models.sh";
   if (access(script.c_str(), R_OK) != 0) return fail("build_models.sh not found next to framehands", pretty);
   if (fh::models_building()) return fail("the models are already being built", pretty);
-  const int rc = std::system(("bash '" + script + "' 1>&2").c_str());
+  // In a scope of its own: started from the window, it would otherwise run in the window's transient service,
+  // and closing the window (or an update closing it) would stop the build half-way.
+  const std::string run = "bash '" + script + "' 1>&2";
+  const int rc = std::system(("if command -v systemd-run >/dev/null; then systemd-run --user --scope --collect --quiet -- " +
+                              run + "; else " + run + "; fi").c_str());
   if (rc != 0) return fail("building the models failed; see " + fh::logs_dir() + "/models.log", pretty);
   return print_status(pretty);
 }
