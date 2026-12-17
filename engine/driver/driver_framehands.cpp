@@ -2333,6 +2333,12 @@ private:
                 handview_proc_ = nullptr;
             }
         }
+        if (handview_proc_ && handview_stuck(now, driver_root() / "handview.log")) {
+            TerminateProcess(handview_proc_, 1);
+            WaitForSingleObject(handview_proc_, 2000);
+            CloseHandle(handview_proc_);
+            handview_proc_ = nullptr;
+        }
         bool want = cfg_.get_bool("debug_skeleton", false) || hand_model_wanted();
         if (!want || handview_proc_ || now - started_ < std::chrono::seconds(3)) return;
         if (handview_fails_ >= 5) return;
@@ -2345,6 +2351,7 @@ private:
             return;
         }
         handview_started_ = now;
+        handview_ready_ = false;
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         HANDLE logh = CreateFileW((root / "handview.log").wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, &sa,
                                   CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -2390,6 +2397,12 @@ private:
                 handview_pid_ = 0;
             }
         }
+        if (handview_pid_ > 0 && handview_stuck(now, fs::path(home_path(kDataDir)) / "logs" / "handview.log")) {
+            kill(handview_pid_, SIGKILL);
+            int st = 0;
+            waitpid(handview_pid_, &st, 0);
+            handview_pid_ = 0;
+        }
         bool want = cfg_.get_bool("debug_skeleton", false) || hand_model_wanted();
         if (!want || handview_pid_ > 0 || now - started_ < std::chrono::seconds(3)) return;
         if (handview_fails_ >= 5) return;  // logged as it happened; a driver.txt change tries again
@@ -2411,6 +2424,7 @@ private:
         env.push_back(nullptr);
         const char* argv[] = {exe.c_str(), "--from-driver", nullptr};
         handview_started_ = now;
+        handview_ready_ = false;
         pid_t pid = fork();
         if (pid == 0) {  // child: only calls that are safe between fork and exec
             setsid();
@@ -2443,6 +2457,26 @@ private:
 #endif
     std::chrono::steady_clock::time_point handview_started_{};
     int handview_fails_ = 0;
+    // framehands-handview stuck starting up: SteamVR's VR_Init can hang for good when it's called while vrserver is
+    // still starting (a PC, 2026-12-17: "WaitNamedPipe SteamVR_Namespace failed ... (121)" in its vrclient log, over
+    // and over, no hands drawn for the session). Once it's past VR_Init and Vulkan it says what it shows in its log
+    // ("framehands-handview: hand ..."); not said within kHandviewStartLimit = stuck: ended, and started again.
+    static constexpr std::chrono::seconds kHandviewStartLimit{30};
+    bool handview_ready_ = false;
+    bool handview_stuck(std::chrono::steady_clock::time_point now, const fs::path& logf) {
+        if (handview_ready_) return false;
+        std::ifstream in(logf, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (text.find("framehands-handview:") != std::string::npos) {
+            handview_ready_ = true;
+            return false;
+        }
+        if (now - handview_started_ < kHandviewStartLimit) return false;
+        log("hand model: framehands-handview hasn't reached SteamVR in %d s (stuck starting up): starting it again",
+            static_cast<int>(kHandviewStartLimit.count()));
+        ++handview_fails_;  // tried again right away (the 30 s wait has passed); after 5 it's left off, as for crashes
+        return true;
+    }
     bool handview_missing_logged_ = false;
 
     Config cfg_;
