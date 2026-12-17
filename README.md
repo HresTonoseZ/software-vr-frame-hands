@@ -205,7 +205,7 @@ if it had camtap or the driver loaded.
 |---|---|
 | `src/` | core: hand tracking on and off, autostart, the API (`main.cpp`) |
 | `panel/` | the window |
-| `tools/` | `make_icon.py`: the icon, in one style with FrameAwake's, FrameFX's and FrameHands' |
+| `tools/` | `make_icon.py`: the icon, in one style with the other Frame apps' |
 | `engine/` | from UmeFrame: camtap, the tracker, the SteamVR driver, the hand view and their tests |
 | `tracking/` | the MediaPipe lite models and the scripts that build UmeTrack's models |
 | `config/` | default `handtracking.conf` and `driver.txt` |
@@ -225,7 +225,18 @@ Local builds:
 - `packaging\deploy.ps1 -FromSource` builds this checkout on the headset, installs it and deletes the sources and
   the build (in `~/.cache`) afterwards, also when the build fails.
 
-The scripts in `packaging/` are the same in FrameAwake, FrameFX and FrameHands apart from the app's names and the
-part of `install.sh` marked as the app's own.
+The scripts in `packaging/` are the same in FrameAwake, FrameFan, FrameFX and FrameHands apart from the app's names and
+the part of `install.sh` marked as the app's own.
 
 `framehands --snapshot out.png [page]` renders the window without a display.
+
+## The Frame apps
+
+| App | What it does |
+|---|---|
+| [FrameAwake](https://github.com/HresTonoseZ/software-vr-frame-awake) | Keeps the headset awake when you take it off |
+| [FrameFan](https://github.com/HresTonoseZ/software-vr-frame-fan) | Runs the fan your way, never below a safety floor |
+| [FrameFX](https://github.com/HresTonoseZ/software-vr-frame-fx) | Sharpness, colour and levels for the whole image |
+| [FrameHands](https://github.com/HresTonoseZ/software-vr-frame-hands) | Hand tracking with the headset's own cameras |
+
+The same window, install, updates and JSON API in all four.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Updates an app from its newest GitHub release. The same file in FrameAwake,
+# Updates an app from its newest GitHub release. The same file in FrameAwake, FrameFan,
 # FrameFX and FrameHands. Prints one JSON object on stdout.
 #
 #   update.sh --repo OWNER/NAME --current VERSION --asset NAME.tar.gz --dir NAME --mode check

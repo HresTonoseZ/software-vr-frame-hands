@@ -25,8 +25,8 @@
 # "framehands" for files, folders, commands and services.
 # No root, the read-only system partition is never touched.
 #
-# This file is the same in FrameAwake, FrameFX and FrameHands except for the
-# part marked "FrameHands only" below.
+# This file is the same in FrameAwake, FrameFan, FrameFX and FrameHands except for the part marked
+# "FrameHands only" below.
 set -euo pipefail
 
 # ---------------------------------------------------------------- the app --
@@ -142,7 +142,7 @@ app_option() { return 1; }  # no options of its own
 
 UNINSTALL_NOTE="Hand tracking removed from SteamVR."
 INSTALL_NOTE="Turn hand tracking on in the window, or: $HOME/.local/bin/$APP enable --restart-steamvr"
-# --------------------------------------------------- end of FrameHands only --
+# ------------------------------------------------------- end of FrameHands only --
 
 say() { echo "$*"; }
 notify() { command -v notify-send >/dev/null && notify-send -i dialog-information "$NAME" "$1" 2>/dev/null || true; }
@@ -204,7 +204,7 @@ finish() {
   if autostart_enabled; then
     "$PROG/$EXE" autostart on >/dev/null 2>&1 || true
     # stop_app ended the autostart service too (same program), and "autostart on" leaves an enabled one alone:
-    # start it again while SteamVR runs, or the window (and with it tracking) stays closed until SteamVR restarts.
+    # start it again while SteamVR runs, or the window stays closed until SteamVR restarts.
     if systemctl --user is-active --quiet steamvr.service 2>/dev/null; then
       systemctl --user start --no-block "$UNIT" 2>/dev/null || true
     fi
