@@ -28,7 +28,7 @@ FrameAwake and FrameFX. The gestures are FrameHands' own (below, and the window'
   hands, thumb tip to thumb tip and index tip to index tip, other fingers straight, and hold it for a second. The
   hands go away and the hand model runs only a few times a second; tracking starts this way (`sleep_on_start`), so hold the triangle to bring them; the same triangle brings them back
   (`sleep_gesture` and friends in `handtracking.conf`). With no hand in view (and no controller in a hand) for 30 s
-  it also sleeps by itself and wakes as soon as a hand is back; the **Gestures** page sets how long (or never).
+  it also sleeps by itself and wakes as soon as a hand is back; the **Home** page sets how long (or never).
 - **UmeTrack's models** are built on the headset with one button (a few minutes; nothing to install on a PC).
 - A JSON API, so other apps and scripts can control FrameHands.
 - **Gestures for apps with their own pointer** (an overlay that points with your gaze, say): the right hand also has
