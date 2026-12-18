@@ -269,6 +269,7 @@ SleepSettings SleepSettings::from(const Config& c) {
     s.hold_ms = std::max(0, c.get_int("sleep_gesture_hold_ms", s.hold_ms));
     s.track_every = std::max(1, c.get_int("sleep_track_every", s.track_every));
     s.cooldown_ms = std::max(0, c.get_int("sleep_gesture_cooldown_ms", s.cooldown_ms));
+    s.auto_after_s = std::max(0, c.get_int("sleep_auto_after_s", s.auto_after_s));
     s.touch_mm = static_cast<float>(c.get_double("sleep_gesture_touch_mm", s.touch_mm));
     return s;
 }

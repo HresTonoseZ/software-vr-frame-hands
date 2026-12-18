@@ -188,6 +188,7 @@ struct SleepSettings {
     int hold_ms = 1000;        // the triangle held this long toggles sleep
     int track_every = 6;       // asleep: the hand model runs on one camera set in this many (~5 a second at 30)
     int cooldown_ms = 2000;    // after a toggle, nothing toggles again for this long
+    int auto_after_s = 30;     // sleep_auto_after_s: awake with no hand seen (and no controller held) this long: sleep (0 = never)
     float touch_mm = 35;       // thumb tip to thumb tip, index tip to index tip: at most this far apart
     static SleepSettings from(const Config& c);
 };

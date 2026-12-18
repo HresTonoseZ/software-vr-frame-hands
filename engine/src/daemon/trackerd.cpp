@@ -417,6 +417,9 @@ int main(int argc, char** argv) {
         SleepGesture sleep_gesture(sleep_s);
         bool asleep = false;
         uint64_t sleep_sets = 0;
+        auto last_hand_seen = Clock::now();  // awake: when a hand (or a controller in a hand) was last there
+        bool auto_asleep = false;            // asleep because no hands were there (a hand coming back wakes it)
+        int auto_wake_runs = 0;              // runs in a row that saw a hand while auto asleep
         auto set_sleep_state = [&](bool a) {
             asleep = a;
             write_active_file("framehands-tracker.sleep", a ? "asleep\n" : "awake\n");
@@ -616,12 +619,39 @@ int main(int argc, char** argv) {
             if (run_backend && !in.frames.empty() &&
                 sleep_gesture.update(in.frames[0].timestamp_ns, o.hands[0], o.hands[1])) {
                 set_sleep_state(!asleep);
+                auto_asleep = false;
                 sleep_sets = 1;  // the next run is sleep_track_every sets from now
                 if (asleep)
                     log("sleep: gesture held: tracking asleep (the hand model runs on 1 set in %d, no hands sent); "
                         "the gesture again wakes it", sleep_s.track_every);
                 else
                     log("sleep: gesture held: tracking awake");
+            }
+            // Auto sleep: awake, no hand seen and no controller in a hand for sleep_auto_after_s: asleep, as if the
+            // triangle had been held (the triangle wakes it). Hands put down for a while stop costing power.
+            if (!asleep) {
+                const auto now_s = Clock::now();
+                if (o.hands[0].tracked || o.hands[1].tracked || (in.held & 3)) last_hand_seen = now_s;
+                if (sleep_s.enabled && sleep_s.auto_after_s > 0 &&
+                    now_s - last_hand_seen > std::chrono::seconds(sleep_s.auto_after_s)) {
+                    set_sleep_state(true);
+                    auto_asleep = true;
+                    auto_wake_runs = 0;
+                    sleep_sets = 1;
+                    log("sleep: no hands for %d s: tracking asleep (the hand model runs on 1 set in %d, no hands "
+                        "sent) until a hand comes back", sleep_s.auto_after_s, sleep_s.track_every);
+                }
+            } else {
+                last_hand_seen = Clock::now();  // awake again: the countdown starts over
+                // Asleep for lack of hands (not by the triangle): a hand seen on two runs in a row wakes it.
+                if (auto_asleep && run_backend) {
+                    auto_wake_runs = (o.hands[0].tracked || o.hands[1].tracked) ? auto_wake_runs + 1 : 0;
+                    if (auto_wake_runs >= 2) {
+                        set_sleep_state(false);
+                        auto_asleep = false;
+                        log("sleep: a hand is back: tracking awake");
+                    }
+                }
             }
             if (asleep)
                 for (auto& h : o.hands) h.tracked = false;
