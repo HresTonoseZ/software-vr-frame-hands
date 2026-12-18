@@ -110,6 +110,14 @@ int UdpSocket::recv(void* buf, size_t len, int timeout_ms, uint32_t* from_ipv4) 
     return n < 0 ? -1 : n;
 }
 
+// Hand packets are live: a congested Wi-Fi peer could block a blocking send for seconds and starve even the local
+// SteamVR driver, so a packet that can't go now is dropped (a newer one follows within a frame).
+#ifdef _WIN32
+static constexpr int kSendFlags = 0;
+#else
+static constexpr int kSendFlags = MSG_DONTWAIT;
+#endif
+
 bool UdpSocket::send_to(const void* buf, size_t len, uint32_t ipv4, uint16_t port) {
     if (fd_ < 0) {
         fd_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
@@ -121,7 +129,7 @@ bool UdpSocket::send_to(const void* buf, size_t len, uint32_t ipv4, uint16_t por
     to.sin_family = AF_INET;
     to.sin_port = htons(port);
     to.sin_addr.s_addr = htonl(ipv4);
-    return ::sendto(ns(fd_), static_cast<const char*>(buf), static_cast<int>(len), 0, reinterpret_cast<sockaddr*>(&to),
+    return ::sendto(ns(fd_), static_cast<const char*>(buf), static_cast<int>(len), kSendFlags, reinterpret_cast<sockaddr*>(&to),
                     sizeof(to)) == static_cast<int>(len);
 }
 
@@ -159,7 +167,7 @@ std::vector<uint32_t> UdpSocket::local_ipv4() {
 
 bool UdpSocket::send(const void* buf, size_t len) {
     if (fd_ < 0) return false;
-    return ::send(ns(fd_), static_cast<const char*>(buf), static_cast<int>(len), 0) ==
+    return ::send(ns(fd_), static_cast<const char*>(buf), static_cast<int>(len), kSendFlags) ==
            static_cast<int>(len);
 }
 

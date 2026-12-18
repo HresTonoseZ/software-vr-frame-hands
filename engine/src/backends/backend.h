@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,13 @@ struct BackendInput {
     // hand holding it, often labeled as the other side.
     uint8_t controller_valid = 0;
     Vec3 controller[2]{};
+    // Directed search for one lost hand while the other is followed (UmeTrack's recovery, from UmeFrame):
+    int missing_side = -1;                  // 0 left, 1 right, -1 a normal two-hand search
+    Vec3 followed_wrist{};                  // the followed hand's wrist at search time, head frame
+    bool keep_recovery_candidates = false;  // also return other finds for the missing side
+    // Where to check for the lost hand on this image (MediaPipe joint order, head frame): its last pose, or the
+    // followed hand mirrored. Only a place to look; never returned as a pose.
+    std::optional<std::array<Vec3, 21>> search_hint;
 };
 
 struct BackendOutput {
@@ -51,6 +59,7 @@ struct BackendOutput {
     // Optional look-ahead: each hand one camera frame later, same frame as `hands` (no backend sends it yet).
     std::array<HandState, 2> ahead;
     std::array<bool, 2> has_ahead{false, false};
+    std::vector<HandState> recovery_candidates;  // directed search: further finds for the missing side, best first
 };
 
 class Backend {

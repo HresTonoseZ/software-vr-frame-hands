@@ -158,6 +158,13 @@ public:
         }
         head_ok_ = in.head_valid;
         head_pos_ = in.head.position;
+        // A directed search for a lost hand: also check where it should be (its last pose, or the followed hand
+        // mirrored), with the landmark model straight away, as if another camera had found it there.
+        if (searching_now && in.search_hint) {
+            Hand3D hint{};
+            hint.joints = *in.search_hint;
+            seed_other_cameras(hint, in);
+        }
         std::vector<std::future<void>> jobs;
         std::vector<std::vector<CameraHand>> per_cam(cams_.size());
         for (size_t k = 0; k < cams_.size(); ++k) {
@@ -187,9 +194,22 @@ public:
             prev.valid[k] = ts - last_seen_ns_[k] < 300'000'000 && last_seen_ns_[k] != 0;
             prev.wrist[k] = last_wrist_[k];
         }
+        // Directed: the followed hand's wrist is known, so any other hand found is the missing one, whatever side
+        // the cameras guessed (a re-found hand is often labeled like the other).
+        if (in.missing_side == 0 || in.missing_side == 1) {
+            prev.missing_side = in.missing_side;
+            prev.keep_recovery_candidates = in.keep_recovery_candidates;
+            prev.valid[in.missing_side] = false;
+            prev.valid[1 - in.missing_side] = true;
+            prev.wrist[1 - in.missing_side] = in.followed_wrist;
+        }
         for (Hand3D h : fuse(views, 0.12f, &prev)) {
             if (!plausible(h)) continue;
             int side = h.right ? 1 : 0;
+            if (o.hands[side].tracked) {  // a further find for the missing side
+                o.recovery_candidates.push_back(to_openxr(h, ts));
+                continue;
+            }
             // No smoothing here: the drivers smooth in room space (head turns don't drag the hands).
             last_seen_ns_[side] = ts;
             last_wrist_[side] = h.joints[0];

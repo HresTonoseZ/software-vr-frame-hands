@@ -328,6 +328,7 @@ int main(int argc, char** argv) {
             return;
         }
         media_ok = true;
+        const bool first_mapping = roles.empty();
         std::set<std::string> taken;
         for (auto& [node, s] : src) {
             std::string name = s.role.empty() ? s.sensor : s.role;
@@ -346,15 +347,17 @@ int main(int argc, char** argv) {
             }
             node_camera[node] = idx;
         }
-        // Stable rig order: known roles first.
+        // Stable rig order: known roles first. Only on the first mapping: a camera found later (a reconnect, new
+        // routing) is added at the end, and an index already in use is never renumbered (UmeFrame fd7f0f6).
         std::vector<std::string> ordered;
+        if (!first_mapping) ordered = roles;
         for (const char* r : kRoleOrder)
             for (auto& x : roles)
-                if (x == r) ordered.push_back(x);
+                if (first_mapping && x == r) ordered.push_back(x);
         for (auto& x : roles) {
             bool known = false;
             for (const char* r : kRoleOrder) known |= x == r;
-            if (!known) ordered.push_back(x);
+            if (first_mapping && !known) ordered.push_back(x);
         }
         if (ordered != roles) {
             for (auto& [node, idx] : node_camera)
@@ -856,7 +859,7 @@ int main(int argc, char** argv) {
     std::map<int, CamCount> cam_counts;
     float sum_last = 0;
     auto last_timing_check = Clock::now();
-    uint64_t tc_full = 0, tc_partial = 0;
+    uint64_t tc_full = 0, tc_expired = 0, camera_generation = 0;
     int timing_bad = 0, head_resumes_seen = 0;  // rig index -> last frame
     uint64_t token = 0, frames = 0, scene = 0, dark = 0;
     auto start = Clock::now(), last_stats = start, last_reload = start;
@@ -875,6 +878,18 @@ int main(int argc, char** argv) {
     bool was_connected = false;
 
     Clock::time_point first_frame{};
+    // A new camera connection (SteamVR restarted, or one connection replaced another): sets and timing learned from
+    // the old one would only mix old buffers into new sets, so everything waiting is dropped (UmeFrame fd7f0f6).
+    auto reset_camera_timing = [&] {
+        classifier.reset();
+        builder.reset_pending();
+        pending.clear();
+        last_seen.clear();
+        cam_recent.clear();
+        std::lock_guard<std::mutex> lk(box.m);
+        box.set.clear();
+        box.fresh = false;
+    };
     auto emit = [&](const FrameSet& s) {
         // Let every camera show up before the first set, so the backend starts with the whole rig. Disarmed: drop it.
         bool drop = !armed || Clock::now() - first_frame < std::chrono::milliseconds(500);
@@ -999,10 +1014,14 @@ int main(int argc, char** argv) {
             img->width = t.width;
             img->height = t.height;
             img->pixels.resize(static_cast<size_t>(t.width) * t.height);
-            for (int y = 0; y < t.height; ++y)
-                std::memcpy(&img->pixels[static_cast<size_t>(y) * t.width], t.luma + static_cast<size_t>(y) * t.stride, t.width);
+            if (t.stride == t.width) {
+                std::memcpy(img->pixels.data(), t.luma, img->pixels.size());
+            } else {
+                for (int y = 0; y < t.height; ++y)
+                    std::memcpy(&img->pixels[static_cast<size_t>(y) * t.width], t.luma + static_cast<size_t>(y) * t.stride, t.width);
+            }
             uint64_t tok = ++token;
-            pending[tok] = img;
+            pending.emplace(tok, std::move(img));
             int active = 0;
             for (auto& [c, when] : last_seen) active += Clock::now() - when < std::chrono::seconds(1);
             builder.set_expected(active > 0 ? active : 1);
@@ -1011,14 +1030,17 @@ int main(int argc, char** argv) {
             while (pending.size() > 32) pending.erase(pending.begin());
         });
 
+        if (auto generation = source.connection_generation(); generation != camera_generation) {
+            camera_generation = generation;
+            reset_camera_timing();
+            node_camera.clear();  // routing may have changed (SteamVR restart, new hardware), also when one live
+                                  // connection replaces another
+            first_frame = {};     // set by the first frame after (re)connecting
+        }
         if (source.connected() != was_connected) {
             was_connected = source.connected();
             log(was_connected ? "XRService connected" : "XRService disconnected; waiting");
             clock_logged = false;
-            if (was_connected) {
-                node_camera.clear();  // routing may have changed (SteamVR restart, new hardware)
-                first_frame = {};  // set by the first frame after (re)connecting
-            }
         }
         auto now = Clock::now();
         if (now - last_reload > std::chrono::seconds(1)) {
@@ -1107,21 +1129,22 @@ int main(int argc, char** argv) {
             int r = head_feed.resumes();
             if (r != head_resumes_seen) {
                 head_resumes_seen = r;
-                classifier.reset();
+                reset_camera_timing();
                 source.reset_alignment();
                 timing_bad = 0;
                 log("head poses are back after a pause (headset woke up?); resetting camera timing and scene/dark sorting");
             }
         }
         if (now - last_timing_check > std::chrono::milliseconds(500)) {
-            uint64_t df = builder.full_sets() - tc_full, dp = builder.partial_sets() - tc_partial;
+            // Sets that had to give up waiting (not merely partial: a camera can be absent on purpose).
+            uint64_t df = builder.full_sets() - tc_full, dp = builder.expired_sets() - tc_expired;
             tc_full = builder.full_sets();
-            tc_partial = builder.partial_sets();
+            tc_expired = builder.expired_sets();
             last_timing_check = now;
             timing_bad = (dp > 3 && dp > df) ? timing_bad + 1 : 0;  // ~15 sets per 0.5 s when healthy
             if (timing_bad >= 2) {
                 timing_bad = 0;
-                classifier.reset();
+                reset_camera_timing();
                 source.reset_alignment();
                 log("camera frames have stopped lining up into sets; resetting camera timing and scene/dark sorting");
             }

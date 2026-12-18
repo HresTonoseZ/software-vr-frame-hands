@@ -125,6 +125,11 @@ public:
         check_every_ = std::max(0, cfg.get_int("umetrack_check_every", 4));
         existence_min_ = static_cast<float>(cfg.get_double("umetrack_existence_min", 0.5));
         search_interval_ms_ = cfg.get_double("umetrack_search_interval_ms", 1000);
+        // Recovery (from UmeFrame): one hand followed and the other lost -> look for the lost one on its own, where
+        // it was last seen or mirrored across from the followed one: every 60 ms for 2 s, then every
+        // umetrack_reacquire_ms (instead of umetrack_search_interval_ms). 0 = off.
+        independent_recovery_ = cfg.get_bool("umetrack_independent_recovery", true);
+        reacquire_ms_ = std::clamp(cfg.get_double("umetrack_reacquire_ms", 125), 50.0, 1000.0);
         // Right after a hand is found the other one is usually coming up too: search faster for a few seconds.
         after_find_s_ = cfg.get_double("umetrack_search_after_find_s", 3);
         after_find_ms_ = cfg.get_double("umetrack_search_after_find_ms", 250);
@@ -531,7 +536,9 @@ public:
             // No smoothing here: the drivers smooth in room space (head turns don't drag the hands).
             last_ns_[s] = ts;
             o.hands[s] = mediapipe::to_openxr(h, ts);
+            o.hands[s].pose_only = bridge || t.doubt > 0;
         }
+        if (independent_recovery_ && finish_recovery_frame()) start_background(in);  // search the image that lost it
         debug_dump(img);
         still_test();
         report();
@@ -591,6 +598,7 @@ private:
         int search_on = 0;  // where the search ran (sampled at its start and end): 0 fast cores, 1 slow, 2 both
         Pose world_from_head;  // at this job's frame
         bool room = false;
+        unsigned search_sides = 0;  // sides the search was for (bit 0 left, bit 1 right)
     };
 
     // " (fast cores 24 ms x7, slow cores 52 ms x3, both 30 ms x1)": where searches ran (the Frame's slow cores are
@@ -651,6 +659,8 @@ private:
             if (h.tracked) found.push_back(&h);
         auto wrist_dist = [](const HandState* h) { return length(h->joints[static_cast<int>(Joint::Wrist)].pose.position); };
         std::sort(found.begin(), found.end(), [&](auto a, auto b) { return wrist_dist(a) < wrist_dist(b); });
+        for (const HandState& c : job->found.recovery_candidates) found.push_back(&c);  // after the best find
+        const int directed = job->in.missing_side;  // -1: a normal search
         for (const HandState* hp : found) {
             const HandState& h = *hp;
             int side = h.side == Side::Right ? 1 : 0;
@@ -676,8 +686,9 @@ private:
                 }
             }
             // MediaPipe sometimes calls a hand the wrong side when re-finding it. If it's where the *other* hand
-            // was just lost (and not where this side's was), it's the other hand.
-            {
+            // was just lost (and not where this side's was), it's the other hand. (A directed search already put
+            // its finds on the missing side.)
+            if (directed < 0) {
                 auto now = Clock::now();
                 auto recent = [&](int sd, float r) {
                     return seen_valid_[sd] && std::chrono::duration<double>(now - seen_at_[sd]).count() < 2.0 &&
@@ -689,8 +700,12 @@ private:
                     ++stats_.relabels;
                 }
             }
+            if (directed >= 0 && side != directed) continue;
             if (paused_ & (1 << side)) continue;  // holding a controller
-            bool replace = tracks_[side].active && tracks_[side].doubt >= doubt_frames_;
+            // A directed find is new camera evidence for a hand that's going: after one doubtful frame, try it.
+            const bool directed_reinit = directed == side && tracks_[side].active &&
+                                         (tracks_[side].lost_views || tracks_[side].doubt >= 2);
+            bool replace = tracks_[side].active && (tracks_[side].doubt >= doubt_frames_ || directed_reinit);
             // A track that strayed off the hand (Minty's log: the right hand ran 30 cm down and left while UmeTrack
             // stayed sure of it): MediaPipe's check on it fails, and a fresh find of that side is somewhere else.
             bool strayed = false;
@@ -736,7 +751,9 @@ private:
             if (taken) continue;
             start_track(side, mp);
             ++stats_.seeds;
+            if (directed == side) ++stats_.recovered[side];
             last_seed_ = Clock::now();
+            if (directed == side) break;
         }
     }
 
@@ -752,6 +769,24 @@ private:
         bool free_side = (!tracks_[0].active && !(paused_ & 1)) || (!tracks_[1].active && !(paused_ & 2)) || doubtful;
         bool any = tracks_[0].active || tracks_[1].active;
         auto now = Clock::now();
+        // Recovery: one hand followed for sure, the other lost or going (from its first doubtful frame).
+        unsigned missing = 0, reliable = 0;
+        for (int s = 0; s < 2; ++s) {
+            if (paused_ & (1 << s)) continue;
+            const Track& t = tracks_[s];
+            if (!t.active || t.doubt || t.lost_views || check_failing(t)) missing |= 1u << s;
+            else if (t.good_ts) reliable |= 1u << s;
+        }
+        const int target = !independent_recovery_ ? -1 : (missing == 1 && reliable == 2) ? 0 : (missing == 2 && reliable == 1) ? 1 : -1;
+        for (int s = 0; s < 2; ++s)
+            if (reliable & (1u << s)) priority_start_[s] = {};
+        if (target >= 0 && priority_start_[target] == Clock::time_point{}) {
+            priority_start_[target] = now;
+            last_search_ = {};
+        }
+        const bool burst = target >= 0 && now - priority_start_[target] < std::chrono::seconds(2);
+        const bool urgent = target >= 0 && recovery_[target].search_pending;
+        free_side = free_side || target >= 0;
         double since = std::chrono::duration<double, std::milli>(now - last_search_).count();
         // A doubtful hand (UmeTrack's uncertainty jumped: fast move, occlusion) gets an immediate search, so it's
         // re-found from the image instead of waiting out the presence checks.
@@ -783,10 +818,30 @@ private:
                                     idle_after_s_, idle_search_ms_);
         }
         double interval = search_interval_ms_;
+        if (target >= 0) interval = std::min(interval, reacquire_ms_);
         if (after_find_s_ > 0 && std::chrono::duration<double>(now - last_seed_).count() < after_find_s_)
             interval = std::min(interval, after_find_ms_);
-        job->search = free_side && (pace > 0 ? since >= pace : !any || doubtful || since >= interval);
-        for (int side = 0; side < 2; ++side) {
+        if (burst) interval = std::min(interval, 60.0);
+        job->search = free_side && (urgent || (pace > 0 ? since >= pace : !any || doubtful || since >= interval));
+        const bool directed = job->search && target >= 0;
+        if (directed) {
+            job->in.missing_side = target;
+            job->in.keep_recovery_candidates = true;
+            job->in.followed_wrist = to_head(tracks_[1 - target].good_mp)[0];
+            // Where to look besides the palm detector's finds: where the hand was last seen (while that's recent),
+            // taking turns with the followed hand mirrored across the head (hands often come back that way).
+            auto& hint = recovery_[target];
+            const bool recent = hint.ts && cur_ts_ >= hint.ts && cur_ts_ - hint.ts < 2'000'000'000;
+            const unsigned phase = recent ? hint.attempts++ % 4 : 1;
+            if (phase % 2 == 0) {
+                job->in.search_hint = to_head(hint.mp);
+            } else {
+                auto across = to_head(tracks_[1 - target].good_mp);
+                for (auto& p : across) p.x = -p.x;
+                if (distance(across[0], job->in.followed_wrist) >= 0.12f) job->in.search_hint = across;
+            }
+        }
+        for (int side = 0; !directed && side < 2; ++side) {
             Track& t = tracks_[side];
             // MediaPipe's landmark model checks the hand is still there, less often while UmeTrack is confident.
             int every = t.sigma > 0 && t.sigma < confident_sigma_ ? check_every_ * confident_check_factor_ : check_every_;
@@ -795,7 +850,7 @@ private:
             job->checks.push_back({side, t.gen, t.mp});
         }
         // Hand shape measurement: one hand per job, four times a second, until enough samples.
-        if (shape_target_ > 0 && static_cast<int>(shape_.size()) < shape_target_ &&
+        if (!directed && shape_target_ > 0 && static_cast<int>(shape_.size()) < shape_target_ &&
             std::chrono::duration<double>(now - last_shape_).count() >= 0.25) {
             for (int k = 0; k < 2; ++k) {
                 int side = (shape_turn_ + k) % 2;
@@ -808,7 +863,12 @@ private:
             }
         }
         if (!job->search && job->checks.empty() && job->measures.empty()) return;
-        if (job->search) last_search_ = now;
+        if (job->search) {
+            last_search_ = now;
+            job->search_sides = missing;
+            for (int s = 0; s < 2; ++s)
+                if (missing & (1u << s)) recovery_[s].search_pending = false;
+        }
         job->in.head = in.head;
         job->in.head_valid = in.head_valid;
         job->world_from_head = world_from_head_;
@@ -893,6 +953,26 @@ private:
         auto until = Clock::now() + std::chrono::milliseconds(static_cast<int>(rest_s_ * 1000));
         rest_spots_.push_back({center_of(t.seed_points), until});
         rest_spots_.push_back({center_of(t.mp), until});
+    }
+
+    // Recovery hints: each confident frame keeps where its hand is; the frame a hand is first lost (or goes
+    // doubtful) queues a search on that very image. True when a hand was just lost.
+    bool finish_recovery_frame() {
+        bool new_loss = false;
+        for (int s = 0; s < 2; ++s) {
+            const Track& t = tracks_[s];
+            auto& hint = recovery_[s];
+            if (t.active && !t.doubt && !t.lost_views && t.good_ts == cur_ts_ && t.good_frames >= 2) {
+                hint.mp = t.good_mp;
+                hint.ts = cur_ts_;
+                hint.attempts = 0;
+                hint.lost = hint.search_pending = false;
+            } else if (!hint.lost && hint.ts && !(paused_ & (1 << s)) && (!t.active || t.doubt || t.lost_views)) {
+                hint.lost = hint.search_pending = true;
+                new_loss = true;
+            }
+        }
+        return new_loss;
     }
 
     void drop(int side, const char* why) {
@@ -1486,7 +1566,11 @@ private:
                      stats_.searches ? stats_.search_ms / stats_.searches : 0.0, stats_.searches, search_where().c_str(), stats_.seeds,
                      stats_.relabels ? (" (" + std::to_string(stats_.relabels) + " side corrected)").c_str() : "",
                      stats_.refound ? (" (" + std::to_string(stats_.refound) + " re-found while doubtful)").c_str() : "",
-                     ((stats_.dupes ? ", " + std::to_string(stats_.dupes) + " finds of a hand already followed skipped" : std::string()) +
+                     ((stats_.recovered[0] + stats_.recovered[1]
+                           ? ", lost hand found on its own: left " + std::to_string(stats_.recovered[0]) + ", right " +
+                                 std::to_string(stats_.recovered[1])
+                           : std::string()) +
+                      (stats_.dupes ? ", " + std::to_string(stats_.dupes) + " finds of a hand already followed skipped" : std::string()) +
                       (stats_.hidden_dropped ? ", " + std::to_string(stats_.hidden_dropped) + " dropped after being unsure too long" : std::string()))
                          .c_str(),
                      stats_.drops, last_drop_.empty() ? "" : " (last: ", last_drop_.empty() ? "" : (last_drop_ + ")").c_str(),
@@ -1531,7 +1615,7 @@ private:
         double where_ms[3] = {0, 0, 0};  // search time by where it ran: fast cores, slow cores, both
         int where_n[3] = {0, 0, 0};
         int second_skipped = 0;
-        int frames = 0, checks = 0, searches = 0, seeds = 0, drops = 0, relabels = 0, refound = 0, bridged = 0, hidden = 0,
+        int frames = 0, checks = 0, searches = 0, seeds = 0, drops = 0, relabels = 0, recovered[2] = {0, 0}, refound = 0, bridged = 0, hidden = 0,
             out_of_reach = 0, dupes = 0, hidden_dropped = 0, half_skipped = 0, low_skipped = 0, hand_frames = 0, near_controller = 0, strayed = 0,
             rest_skipped = 0, net_frames = 0, cam_changes = 0;
     } stats_;
@@ -1584,6 +1668,15 @@ private:
     std::vector<Spot> rest_spots_;
     Clock::time_point last_fast_[2]{};  // last time a held controller's rest cleared rest spots (once per 5 s)
     double search_interval_ms_ = 250;
+    bool independent_recovery_ = true;
+    double reacquire_ms_ = 125;
+    struct RecoveryHint {
+        std::array<Vec3, kMpJoints> mp{};  // last confident pose (tracking frame)
+        int64_t ts = 0;
+        unsigned attempts = 0;
+        bool lost = false, search_pending = false;
+    } recovery_[2];
+    Clock::time_point priority_start_[2]{};
     double idle_after_s_ = 5, idle_search_ms_ = 100, held_search_ms_ = 500;
     uint8_t paused_ = 0;  // sides holding a controller (BackendInput::paused)
     uint8_t ctl_valid_ = 0;  // ... and where those controllers are (tracking space), when known

@@ -44,6 +44,10 @@ private:
     AimRay aim_;
     AimPin pin_;  // click pinning (aim_pin)
     bool room_valid_ = false;
+    // The controls of the last measured frame, which pose-only frames keep (see process()).
+    HandFrame last_controls_{};
+    bool have_controls_ = false;
+    int64_t controls_ns_ = 0;
     Pose room_head_{};
     DashboardGesture dashboard_;
     DashboardSettings dash_s_;

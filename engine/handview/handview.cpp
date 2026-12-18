@@ -536,6 +536,44 @@ Pose from_hmd(const vr::HmdMatrix34_t& m) {
     return Pose{{m.m[0][3], m.m[1][3], m.m[2][3]}, quat_from_basis(x, y, z)};
 }
 
+// The device pose the driver gave SteamVR for this packet (false if there is none).
+bool packet_device(const debugview::HandPacket& hp, Pose& out) {
+    Quat q{hp.device[3], hp.device[4], hp.device[5], hp.device[6]};
+    const float n = std::sqrt(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z);
+    if (n < 0.5f) return false;
+    out = {{hp.device[0], hp.device[1], hp.device[2]}, Quat{q.w / n, q.x / n, q.y / n, q.z / n}};
+    return true;
+}
+
+// The whole packet moved rigidly by `m` (joints, bones, their axes and the device pose).
+debugview::HandPacket moved(const debugview::HandPacket& hp, const Pose& m) {
+    debugview::HandPacket o = hp;
+    auto point = [&](float* v) {
+        Vec3 r = transform(m, Vec3{v[0], v[1], v[2]});
+        v[0] = r.x, v[1] = r.y, v[2] = r.z;
+    };
+    auto axis = [&](float* v) {
+        Vec3 r = rotate(m.orientation, Vec3{v[0], v[1], v[2]});
+        v[0] = r.x, v[1] = r.y, v[2] = r.z;
+    };
+    for (auto& j : o.joints) point(j);
+    for (auto& b : o.bones) point(b);
+    for (auto& u : o.joint_up) axis(u);
+    for (auto& u : o.bone_up) axis(u);
+    for (auto& r : o.bone_rot) {
+        Quat q = m.orientation * Quat{r[0], r[1], r[2], r[3]};
+        r[0] = q.w, r[1] = q.x, r[2] = q.y, r[3] = q.z;
+    }
+    Pose dev;
+    if (packet_device(hp, dev)) {
+        dev = m * dev;
+        o.device[0] = dev.position.x, o.device[1] = dev.position.y, o.device[2] = dev.position.z;
+        o.device[3] = dev.orientation.w, o.device[4] = dev.orientation.x;
+        o.device[5] = dev.orientation.y, o.device[6] = dev.orientation.z;
+    }
+    return o;
+}
+
 // ------------------------------------------------------------------------------------------------ The GPU side
 // Each eye's picture is square. The overlay is sized to its hand: picture sizes from half of --width up to all of it,
 // at the same pixels per meter (512 per eye at the full width).
@@ -1311,7 +1349,16 @@ int main(int argc, char** argv) {
     Clock::time_point state_sent{};
     auto last_cfg_check = Clock::now();
 
-    debugview::HandPacket last[2], drawn[2];
+    debugview::HandPacket last[2], drawn[2], cur_hand[2];
+    // Each hand is drawn where SteamVR predicts its device for this frame's display time (as games get it), carried
+    // from the driver's last packet. Without this the hand moved at the driver's update rate, not the display's: a
+    // doubled step every few frames when the two differ (18 a second at a 72 Hz display), and no smaller moves than
+    // the redraw threshold.
+    vr::TrackedDeviceIndex_t dev_index[2] = {vr::k_unTrackedDeviceIndexInvalid, vr::k_unTrackedDeviceIndexInvalid};
+    Clock::time_point dev_lookup{};
+    Pose drawn_dev[2];       // the hand's device pose (this frame's prediction) when its picture was drawn
+    Quad drawn_quad[2]{};    // where that picture's quad was
+    std::vector<vr::TrackedDevicePose_t> poses(vr::k_unMaxTrackedDeviceCount);
     Vec3 drawn_eyes[2][2] = {};
     Clock::time_point got[2] = {};
     bool shown[2] = {false, false}, have_drawn[2] = {false, false};
@@ -1360,7 +1407,20 @@ int main(int argc, char** argv) {
         vr::VRSystem()->GetTimeSinceLastVsync(&since_vsync, &frame_no);
         float predict = 1.0f / hz - since_vsync + to_photons;
         vr::TrackedDevicePose_t hmd;
-        vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseRawAndUncalibrated, predict, &hmd, 1);
+        vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseRawAndUncalibrated, predict, poses.data(),
+                                                        vr::k_unMaxTrackedDeviceCount);
+        hmd = poses[vr::k_unTrackedDeviceIndex_Hmd];
+        // Our hand devices, by serial (looked up again every 2 s, in case SteamVR re-added them).
+        if (Clock::now() - dev_lookup > std::chrono::seconds(2)) {
+            dev_lookup = Clock::now();
+            for (int h = 0; h < 2; ++h) dev_index[h] = vr::k_unTrackedDeviceIndexInvalid;
+            for (vr::TrackedDeviceIndex_t i = 1; i < vr::k_unMaxTrackedDeviceCount; ++i) {
+                char serial[64] = {};
+                vr::VRSystem()->GetStringTrackedDeviceProperty(i, vr::Prop_SerialNumber_String, serial, sizeof(serial));
+                if (std::strcmp(serial, "FHT-HAND-L") == 0) dev_index[0] = i;
+                if (std::strcmp(serial, "FHT-HAND-R") == 0) dev_index[1] = i;
+            }
+        }
         Pose head = from_hmd(hmd.mDeviceToAbsoluteTracking);
         Vec3 eyes[2];
         for (int e = 0; e < 2; ++e) {
@@ -1420,14 +1480,41 @@ int main(int argc, char** argv) {
                 continue;
             }
             ++live_frames;
-            // Nothing moved enough to see (the hand under 0.7 mm, the eyes under 3 mm, which shifts what's drawn by
-            // well under a pixel): SteamVR keeps showing the last picture.
-            if (have_drawn[s] && joint_move(last[s], drawn[s]) < 0.0007f &&
-                distance(eyes[0], drawn_eyes[s][0]) < 0.003f && distance(eyes[1], drawn_eyes[s][1]) < 0.003f)
-                continue;
+            // The hand at this frame's display time: the driver's last packet, moved with SteamVR's prediction of
+            // its device. A packet without a device pose, or a device SteamVR has no pose for, is drawn as sent.
+            Pose now_dev, pkt_dev;
+            bool carried = false;
+            const vr::TrackedDeviceIndex_t di = dev_index[s];
+            if (di != vr::k_unTrackedDeviceIndexInvalid && poses[di].bPoseIsValid && packet_device(last[s], pkt_dev)) {
+                now_dev = from_hmd(poses[di].mDeviceToAbsoluteTracking);
+                const Pose m = now_dev * inverse(pkt_dev);
+                carried = length(m.position) < 0.25f;  // further apart: not the same pose; draw the packet
+                if (carried) cur_hand[s] = moved(last[s], m);
+            }
+            if (!carried) {
+                cur_hand[s] = last[s];
+                packet_device(cur_hand[s], now_dev);
+            }
+            // Nothing changed enough to see (the hand's shape under 0.7 mm, the eyes under 3 mm relative to the hand,
+            // which shifts what's drawn by well under a pixel): keep the last picture, moved with the hand, so it
+            // still moves every frame.
+            if (have_drawn[s]) {
+                const Pose since = now_dev * inverse(drawn_dev[s]);
+                const Pose back = inverse(since);
+                if (joint_move(cur_hand[s], moved(drawn[s], since)) < 0.0007f &&
+                    distance(transform(back, eyes[0]), drawn_eyes[s][0]) < 0.003f &&
+                    distance(transform(back, eyes[1]), drawn_eyes[s][1]) < 0.003f) {
+                    const Quad& dq = drawn_quad[s];
+                    Quad mq{transform(since, dq.c), rotate(since.orientation, dq.x), rotate(since.orientation, dq.y),
+                            rotate(since.orientation, dq.z), dq.width};
+                    vr::HmdMatrix34_t mm = to_hmd(mq);
+                    vr::VROverlay()->SetOverlayTransformAbsolute(ov[s], vr::TrackingUniverseRawAndUncalibrated, &mm);
+                    continue;
+                }
+            }
 
             // The quad sits at the hand, turned to face the eyes, kept upright, and as big as the hand needs.
-            const debugview::HandPacket& cur = last[s];
+            const debugview::HandPacket& cur = cur_hand[s];
             Vec3 c{};
             for (int j = 0; j < 26; ++j) c = c + v3(cur.joints[j]);
             c = c * (1.0f / 26);
@@ -1475,8 +1562,8 @@ int main(int argc, char** argv) {
                 if (model->mesh[s].rig && st.fit != "joints") {
                     Pose bp[26];
                     for (int b = 1; b < 26; ++b)
-                        bp[b] = {v3(last[s].bones[b]), Quat{last[s].bone_rot[b][0], last[s].bone_rot[b][1],
-                                                            last[s].bone_rot[b][2], last[s].bone_rot[b][3]}};
+                        bp[b] = {v3(cur.bones[b]), Quat{cur.bone_rot[b][0], cur.bone_rot[b][1],
+                                                        cur.bone_rot[b][2], cur.bone_rot[b][3]}};
                     hand_skin::rig_matrices(model->mesh[s], bp, sl.bones_p);
                 } else {
                     hand_skin::bone_matrices(hand_skin::bones(model->mesh[s], J, st.palm_mm * 0.001f, st.finger_width), sl.bones_p);
@@ -1510,9 +1597,11 @@ int main(int argc, char** argv) {
             render(vk, rd, sl, vp, eyes, d);
             draw_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
             ++draws;
-            drawn[s] = last[s];
+            drawn[s] = cur;
             drawn_eyes[s][0] = eyes[0];
             drawn_eyes[s][1] = eyes[1];
+            drawn_dev[s] = now_dev;
+            drawn_quad[s] = q;
             have_drawn[s] = true;
 
             vr::VRVulkanTextureData_t vt{};

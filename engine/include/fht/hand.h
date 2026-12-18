@@ -34,6 +34,9 @@ struct HandState {
     int64_t timestamp_ns = 0;  // camera exposure time, CLOCK_MONOTONIC
     int gesture = 0;           // a microgesture that happened this frame (Meta's MicrogestureType 1-9), 0 = none
     bool gesture_model = false;  // Meta's microgesture model is running for this hand (gesture can be PinchStart)
+    // An unsure measurement or a short bridge over a lost frame: it may move the skeleton, never press or release a
+    // control (HandProcessor keeps the last measured frame's, for at most 200 ms).
+    bool pose_only = false;
     std::array<JointPose, kJointCount> joints{};  // in the HMD (head) frame unless stated otherwise
 
     const Vec3& pos(Joint j) const { return joints[static_cast<int>(j)].pose.position; }
