@@ -563,6 +563,8 @@ void Panel::page_home() {
                  "stops tracking until the next start.",
                  autostart_))
     set_autostart(!autostart_);
+  ImGui::Dummy(ImVec2(1, 12));
+  sleep_settings();
 
   if (st_.valid && st_.restart_needed) {
     section("SteamVR");
@@ -676,36 +678,7 @@ void Panel::gesture_card(const fht::GestureShape& g, const char* title, const ch
   advance_to(p.x, p.y + h + 16);
 }
 
-void Panel::page_gestures() {
-  page_title("Gestures", "What your hands do in SteamVR. The left hand's start with the open palm towards you, so they don't "
-                         "fire by chance; nothing else your hands do clicks anything.");
-  if (switch_row("Gestures", "Off: your hands are shown and nothing more, no pointer and no clicks.", gestures_on_)) {
-    gestures_on_ = !gestures_on_;
-    local_until_s_ = now_s_ + 6.0;
-    api_->run({"gestures", gestures_on_ ? "on" : "off"});
-    toast(gestures_on_ ? "Gestures on" : "Gestures off");
-  }
-  ImGui::Dummy(ImVec2(1, 12));
-  gesture_card(fht::pinch_shape(), "Click",
-               "Right hand: pinch (thumb on index) and let go quickly.",
-               "A click where the dot is (SteamVR's head pointer, a dot where you look, as with the headset's side "
-               "button). Works while the Steam menu is open.");
-  gesture_card(fht::pinch_shape(), "Hold and drag",
-               "Right hand: pinch and keep pinching.",
-               "Holds the click until you let go: drag by looking. Meanwhile a left pinch held is a second hold for "
-               "apps that use it (the virtual desktop turns and moves what you carry with it).");
-  const fht::GestureShape palm = fht::palm_shape();
-  gesture_card(fht::fist_shape(), "Steam menu",
-               "Left hand: open palm towards you, then a fist towards you, within a second.",
-               "Opens the dashboard (with the head pointer, as the side button does) or closes it, as the "
-               "controller's Steam button.", nullptr, 0, &palm);
-  gesture_card(fht::ok_shape(), "Passthrough",
-               "Left hand: open palm towards you, then the OK sign (thumb on index, the other fingers straight).",
-               "Passthrough on. Again: off.", nullptr, 0, &palm);
-  gesture_card(fht::open_hands_shape(), "Recenter",
-               "Both hands open, palms towards you.",
-               "Hold them a bit over a second (SteamVR shows its recenter ring), then lower them: the view recenters where "
-               "you look, as with the Steam button's long press.");
+void Panel::sleep_settings() {
   const bool sleep_on = sleep_enabled_ && enabled_;
   gesture_card(fht::triangle_shape(), "Sleep",
                "A triangle with both hands: thumb on thumb, index on index, the other fingers straight.",
@@ -745,6 +718,38 @@ void Panel::page_gestures() {
                            : std::string("Never sleeps by itself"));
     }
   }
+}
+
+void Panel::page_gestures() {
+  page_title("Gestures", "What your hands do in SteamVR. The left hand's start with the open palm towards you, so they don't "
+                         "fire by chance; nothing else your hands do clicks anything.");
+  if (switch_row("Gestures", "Off: your hands are shown and nothing more, no pointer and no clicks.", gestures_on_)) {
+    gestures_on_ = !gestures_on_;
+    local_until_s_ = now_s_ + 6.0;
+    api_->run({"gestures", gestures_on_ ? "on" : "off"});
+    toast(gestures_on_ ? "Gestures on" : "Gestures off");
+  }
+  ImGui::Dummy(ImVec2(1, 12));
+  gesture_card(fht::pinch_shape(), "Click",
+               "Right hand: pinch (thumb on index) and let go quickly.",
+               "A click where the dot is (SteamVR's head pointer, a dot where you look, as with the headset's side "
+               "button). Works while the Steam menu is open.");
+  gesture_card(fht::pinch_shape(), "Hold and drag",
+               "Right hand: pinch and keep pinching.",
+               "Holds the click until you let go: drag by looking. Meanwhile a left pinch held is a second hold for "
+               "apps that use it (the virtual desktop turns and moves what you carry with it).");
+  const fht::GestureShape palm = fht::palm_shape();
+  gesture_card(fht::fist_shape(), "Steam menu",
+               "Left hand: open palm towards you, then a fist towards you, within a second.",
+               "Opens the dashboard (with the head pointer, as the side button does) or closes it, as the "
+               "controller's Steam button.", nullptr, 0, &palm);
+  gesture_card(fht::ok_shape(), "Passthrough",
+               "Left hand: open palm towards you, then the OK sign (thumb on index, the other fingers straight).",
+               "Passthrough on. Again: off.", nullptr, 0, &palm);
+  gesture_card(fht::open_hands_shape(), "Recenter",
+               "Both hands open, palms towards you.",
+               "Hold them a bit over a second (SteamVR shows its recenter ring), then lower them: the view recenters where "
+               "you look, as with the Steam button's long press.");
 }
 
 void Panel::page_developers() {

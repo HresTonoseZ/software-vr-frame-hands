@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(framehands VERSION 0.3.7 LANGUAGES C CXX)
+project(framehands VERSION 0.3.8 LANGUAGES C CXX)
 
 # FrameHands: the window and API (src/, panel/), and the hand tracking engine
 # taken from UmeFrame (engine/): camtap, the tracker and the SteamVR driver.

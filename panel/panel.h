@@ -38,6 +38,7 @@ class Panel {
   void page_home();
   void page_hands();
   void page_gestures();
+  void sleep_settings();  // the sleep triangle, its switch and sleep without hands (on Home)
   // One gesture: drawn as hands (seen from behind, fingers up) on the left, what it does on the right. first: a
   // two-pose gesture's first pose, drawn before it with an arrow.
   void gesture_card(const fht::GestureShape& g, const char* title, const char* how, const char* what,
