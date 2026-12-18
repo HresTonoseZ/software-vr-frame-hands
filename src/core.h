@@ -123,6 +123,7 @@ struct SleepGestureInfo {
   bool asleep = false;      // the tracker runs and sleeps now
   std::string gesture_set;  // gesture_set in handtracking.conf: framehands (the default) or umeframe
   bool gestures_on = true;  // gestures in driver.txt: they reach SteamVR
+  int auto_after_s = 30;    // sleep_auto_after_s: no hands this long -> sleep (0 = never)
 };
 SleepGestureInfo sleep_gesture_info();
 nlohmann::json sleep_gesture_json(const SleepGestureInfo& g);

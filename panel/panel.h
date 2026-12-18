@@ -114,5 +114,6 @@ class Panel {
 
   // Gestures page.
   bool sleep_enabled_ = true;
+  int sleep_after_s_ = 30;
   bool gestures_on_ = true;
 };

@@ -147,6 +147,7 @@ void ApiClient::exec(const std::vector<std::string>& args) {
     const nlohmann::json& gs = j.contains("gestures") && j["gestures"].is_object() ? j["gestures"] : none;
     status_.sleep_enabled = gs.value("sleep_gesture", true);
     status_.asleep = gs.value("asleep", false);
+    status_.sleep_after_s = gs.value("sleep_after_s", 30);
     status_.gestures_on = gs.value("in_steamvr", true);
     status_.json = j.dump(2);
   }

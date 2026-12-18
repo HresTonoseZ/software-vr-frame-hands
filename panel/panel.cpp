@@ -212,6 +212,7 @@ Panel::Panel(ApiClient* api, const UiFonts& fonts, std::string exe_dir)
   autostart_ = st_.autostart;
   hand_model_ = st_.hand_model;
   sleep_enabled_ = st_.sleep_enabled;
+  sleep_after_s_ = st_.sleep_after_s;
   gestures_on_ = st_.gestures_on;
   // The page that was open last time.
   std::ifstream f(fh::config_dir() + "/ui.json");
@@ -717,6 +718,33 @@ void Panel::page_gestures() {
     api_->run({"gestures", "sleep", sleep_enabled_ ? "on" : "off"});
     toast(sleep_enabled_ ? "Sleep gesture on" : "Sleep gesture off");
   }
+  section("Sleep without hands");
+  note("No hand in view (and no controller in a hand) for this long: tracking goes to sleep by itself, and wakes as "
+       "soon as a hand is back. (Sleep by the triangle still waits for the triangle.)");
+  {
+    struct Choice {
+      int s;
+      const char* title;
+    };
+    static const Choice kChoices[] = {{0, "Never"}, {15, "15 s"}, {30, "30 s"}, {60, "1 min"}, {120, "2 min"}, {300, "5 min"}};
+    constexpr int n = static_cast<int>(sizeof(kChoices) / sizeof(kChoices[0]));
+    const float avail = ImGui::GetContentRegionAvail().x, gap = 12.0f, cw = (avail - gap * (n - 1)) / n, ch = 64.0f;
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    int picked = -1;
+    for (int i = 0; i < n; ++i) {
+      ImGui::SetCursorScreenPos(ImVec2(start.x + i * (cw + gap), start.y));
+      if (option_card(kChoices[i].title, "", sleep_after_s_ == kChoices[i].s, !sleep_on, cw, ch)) picked = i;
+    }
+    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + ch + 8));
+    ImGui::Dummy(ImVec2(1, 1));
+    if (picked >= 0 && sleep_enabled_ && kChoices[picked].s != sleep_after_s_) {
+      sleep_after_s_ = kChoices[picked].s;
+      local_until_s_ = now_s_ + 6.0;
+      api_->run({"gestures", "sleep-after", std::to_string(sleep_after_s_)});
+      toast(sleep_after_s_ ? std::string("Sleep after ") + kChoices[picked].title + " without hands"
+                           : std::string("Never sleeps by itself"));
+    }
+  }
 }
 
 void Panel::page_developers() {
@@ -729,6 +757,7 @@ void Panel::page_developers() {
   command_row("framehands restart-steamvr", "Restart SteamVR: loads or unloads the camera tap and the driver");
   command_row("framehands gestures on · off", "Gestures in SteamVR on or off (the pointer, clicks, OK, palms)");
   command_row("framehands gestures sleep on · off", "The sleep triangle on or off");
+  command_row("framehands gestures sleep-after 30", "Seconds without hands before tracking sleeps (0 = never)");
   command_row("framehands restart", "Restart the tracker (after changing handtracking.conf's backend)");
   command_row("framehands models build", "Build UmeTrack's models on the headset (a few minutes)");
   command_row("framehands update [--install]", "Check GitHub releases for a newer version, or install it");
@@ -944,6 +973,7 @@ bool Panel::tick(double now_s) {
       autostart_ = st_.autostart;
       hand_model_ = st_.hand_model;
       sleep_enabled_ = st_.sleep_enabled;
+      sleep_after_s_ = st_.sleep_after_s;
       gestures_on_ = st_.gestures_on;
     }
   }

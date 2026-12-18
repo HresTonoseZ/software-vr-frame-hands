@@ -6,7 +6,6 @@
 #include <mutex>
 
 #ifdef FHT_WITH_NCNN
-#include <ncnn/gpu.h>
 #include <ncnn/net.h>
 #endif
 
@@ -16,7 +15,6 @@ bool Backbone::precision_of(const std::string& mode, Precision& p) {
     if (mode == "ncnn_int8") p = Precision::Int8;
     else if (mode == "ncnn_fp16") p = Precision::Fp16;
     else if (mode == "ncnn_fp32") p = Precision::Fp32;
-    else if (mode == "ncnn_gpu") p = Precision::Gpu;
     else return false;
     return true;
 }
@@ -39,22 +37,6 @@ bool Backbone::load(const std::string& files, Precision precision, int threads, 
     o.num_threads = 1;  // each crop on one thread; crops run side by side (run())
     o.lightmode = true;
     o.use_vulkan_compute = false;
-    if (precision == Precision::Gpu) {
-#if NCNN_VULKAN
-        // The GPU (Vulkan, through the system's driver: Mesa's Turnip on the Frame). Crops go one after another:
-        // the GPU runs them in turn anyway, and the CPU only waits.
-        if (ncnn::get_gpu_count() <= 0) {
-            error = "no Vulkan GPU";
-            return false;
-        }
-        impl_->net.set_vulkan_device(0);
-        o.use_vulkan_compute = true;
-        threads = 1;
-#else
-        error = "this build's ncnn has no Vulkan";
-        return false;
-#endif
-    }
     bool half = precision != Precision::Fp32;  // int8 too: what isn't int8 runs in fp16 (ncnn's default)
     o.use_fp16_packed = o.use_fp16_storage = o.use_fp16_arithmetic = half;
     o.use_bf16_storage = false;

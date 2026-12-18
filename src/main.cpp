@@ -243,8 +243,14 @@ int main(int argc, char** argv) {
       if (!fh::set_driver_setting("gestures", args[1] == "on" ? "1" : "0", &err)) return fail(err, pretty);
     } else if (args.size() == 3 && args[1] == "sleep" && (args[2] == "on" || args[2] == "off")) {
       if (!fh::set_tracker_setting("sleep_gesture", args[2] == "on" ? "1" : "0", &err)) return fail(err, pretty);
+    } else if (args.size() == 3 && args[1] == "sleep-after") {
+      // Seconds without hands before tracking sleeps by itself (0 = never).
+      const std::string& v = args[2];
+      if (v.empty() || v.size() > 5 || v.find_first_not_of("0123456789") != std::string::npos)
+        return fail("usage: framehands gestures sleep-after <seconds, 0 = never>", pretty, 2);
+      if (!fh::set_tracker_setting("sleep_auto_after_s", std::to_string(std::stoi(v)), &err)) return fail(err, pretty);
     } else if (args.size() != 1) {
-      return fail("usage: framehands gestures [on|off|sleep on|sleep off]", pretty, 2);
+      return fail("usage: framehands gestures [on|off|sleep on|sleep off|sleep-after <seconds>]", pretty, 2);
     }
     print_json({{"ok", true}, {"gestures", fh::sleep_gesture_json(fh::sleep_gesture_info())}}, pretty);
     return 0;

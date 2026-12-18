@@ -2,6 +2,7 @@
 
 #include "autostart.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -492,6 +493,11 @@ SleepGestureInfo sleep_gesture_info() {
   auto on = [](const std::string& v) { return !(v == "0" || v == "false" || v == "off" || v == "no"); };
   g.enabled = on(tracker_setting("sleep_gesture", "1"));
   g.gesture_set = tracker_setting("gesture_set", "framehands");
+  try {
+    g.auto_after_s = std::max(0, std::stoi(tracker_setting("sleep_auto_after_s", "30")));
+  } catch (...) {
+    g.auto_after_s = 30;
+  }
   g.gestures_on = on(driver_setting("gestures", "1"));
   std::string state;
   g.asleep = tracker_running() && read_text_file(runtime_file("framehands-tracker.sleep"), state) &&
@@ -594,7 +600,8 @@ Status status() {
 }
 
 json sleep_gesture_json(const SleepGestureInfo& g) {
-  return {{"sleep_gesture", g.enabled}, {"asleep", g.asleep}, {"set", g.gesture_set}, {"in_steamvr", g.gestures_on}};
+  return {{"sleep_gesture", g.enabled}, {"asleep", g.asleep}, {"sleep_after_s", g.auto_after_s}, {"set", g.gesture_set},
+          {"in_steamvr", g.gestures_on}};
 }
 
 json status_json(const Status& s) {

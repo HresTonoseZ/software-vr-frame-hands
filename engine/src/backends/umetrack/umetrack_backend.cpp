@@ -234,17 +234,6 @@ public:
                 ok = bb->load(prefix + (p == Backbone::Precision::Int8 ? "backbone_int8" : "backbone"), p, threads, e) &&
                      net_[0].load_split(bb, prefix + "1view_head.onnx", threads, e) &&
                      net_[1].load_split(bb, prefix + "2view_head.onnx", threads, e);
-            // No GPU (or no Vulkan in this build): the usual 8-bit backbone on the CPU.
-            if (!ok && p == Backbone::Precision::Gpu) {
-                std::fprintf(stderr, "framehands-tracker: umetrack: umetrack_backbone = ncnn_gpu: %s; using ncnn_int8\n", e.c_str());
-                backbone_mode_ = "ncnn_int8";
-                p = Backbone::Precision::Int8;
-                e.clear();
-                bb = std::make_shared<Backbone>();
-                ok = bb->load(prefix + "backbone_int8", p, threads, e) &&
-                     net_[0].load_split(bb, prefix + "1view_head.onnx", threads, e) &&
-                     net_[1].load_split(bb, prefix + "2view_head.onnx", threads, e);
-            }
             if (ok) {
                 std::fprintf(stderr, "framehands-tracker: umetrack: image backbone in ncnn (%s), the rest in ONNX Runtime\n",
                              backbone_mode_.c_str());
